@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Activity, AlertTriangle, ArrowUpRight, Check, ChevronDown, Code2, Download, FileCode2, GitPullRequest, History, LayoutDashboard, LockKeyhole, LogOut, Package, Plus, Search, Settings2, ShieldCheck, Smartphone, Sparkles, X } from 'lucide-react';
 import { Link, NavLink, Route, Routes, useNavigate, useParams } from 'react-router-dom';
 import { api, getToken, loginAccount, registerAccount, resendOTP, saveToken, verifyOTP } from './api';
+import { getInstallInstructions, hasInstallPrompt, promptInstall, subscribeToInstallPrompt } from './pwa-install';
 import type { Analysis, Finding, PatchSuggestion, Severity } from './types';
 
 const severityOrder: Severity[] = ['critical', 'high', 'medium', 'low', 'info'];
@@ -340,19 +341,30 @@ function FindingCard({ analysisId, finding, existingSuggestion }: { analysisId: 
 }
 
 function DownloadsPage() {
-  const [installPrompt, setInstallPrompt] = useState<((event?: Event) => unknown) | null>(null);
+  const [installPromptAvailable, setInstallPromptAvailable] = useState(hasInstallPrompt);
+  const [installMessage, setInstallMessage] = useState('');
   useEffect(() => {
-    const handler = (event: Event) => {
-      event.preventDefault();
-      setInstallPrompt(() => () => (event as unknown as { prompt: () => Promise<void> }).prompt());
-    };
-    window.addEventListener('beforeinstallprompt', handler);
-    return () => window.removeEventListener('beforeinstallprompt', handler);
+    return subscribeToInstallPrompt(setInstallPromptAvailable);
   }, []);
+  const install = async () => {
+    setInstallMessage('');
+    try {
+      const outcome = await promptInstall();
+      if (outcome === 'accepted') {
+        setInstallMessage('DevPilot AI is being installed.');
+      } else if (outcome === 'dismissed') {
+        setInstallMessage('Installation was dismissed. You can install later from your browser menu.');
+      } else {
+        setInstallMessage(getInstallInstructions());
+      }
+    } catch (error) {
+      setInstallMessage(`The install prompt could not be opened. Use your browser menu to install the app. ${error instanceof Error ? error.message : ''}`.trim());
+    }
+  };
   return <section className="page"><PageHeader kicker="DEV PILOT EVERYWHERE" title="Download application" description="Use DevPilot AI as a desktop app or install it directly on Android and iOS." />
     <div className="downloads-grid">
       <section className="panel download-card"><div className="download-icon"><Download size={22} /></div><div><h2>Windows desktop application</h2><p>Download the unsigned x64 Windows installer. Electron desktop packaging is also configured for macOS.</p><a className="button primary" href={`${import.meta.env.VITE_DOWNLOAD_BASE_URL ?? import.meta.env.BASE_URL}downloads/DevPilot-AI-1.0.0-win-x64.exe`} download><Download size={15} />Download Windows installer</a><div className="download-status"><span className="state-dot good" />Windows installer built and available</div></div></section>
-      <section className="panel download-card"><div className="download-icon"><Smartphone size={22} /></div><div><h2>Android and iOS</h2><p>Install DevPilot AI as a Progressive Web App from your browser menu.</p><button className="button primary" disabled={!installPrompt} onClick={() => installPrompt?.()}><Download size={15} />{installPrompt ? 'Install app' : 'Use browser Install menu'}</button></div></section>
+      <section className="panel download-card"><div className="download-icon"><Smartphone size={22} /></div><div><h2>Android and iOS</h2><p>{installPromptAvailable ? 'Your browser can install DevPilot AI directly.' : 'Install DevPilot AI as a Progressive Web App from your browser menu.'}</p><button className="button primary" onClick={install}><Download size={15} />Install app</button>{installMessage && <p className="install-message" role="status">{installMessage}</p>}</div></section>
     </div>
   </section>;
 }
