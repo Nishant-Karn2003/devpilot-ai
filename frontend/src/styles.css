@@ -31,3 +31,36 @@
 .notice-box{display:flex;align-items:flex-start;gap:10px;padding:13px;border:1px solid #35304f;border-radius:7px;background:#151526;color:#a5afc2;font-size:10px;line-height:1.6}
 .notice-box>svg{flex:none;margin-top:1px;color:#b1a5ff}
 @media(max-width:700px){.dependency-form,.dependency-report,.dependency-history{padding:12px}.dependency-fields,.dependency-summary{grid-template-columns:1fr}.dependency-fields label:first-child{grid-column:auto}.dependency-history-row{gap:6px}.dependency-history-row .status-badge{display:none}}
+
+@media(max-width:700px){
+  body{min-width:320px}
+  .sidebar{inset:auto 0 0;width:100%;height:calc(62px + env(safe-area-inset-bottom));padding:0 4px env(safe-area-inset-bottom);flex-direction:row;align-items:center;border-right:0;border-top:1px solid #222b40}
+  .sidebar>.brand,.sidebar>.workspace-select,.sidebar>.nav-label,.sidebar-bottom .system-state,.sidebar-bottom .profile{display:none}
+  .sidebar nav{display:flex;flex:1;min-width:0;align-items:center;justify-content:space-around;gap:0}
+  .sidebar .nav-item,.sidebar .nav-item.active{display:flex;width:auto;min-width:0;min-height:56px;flex:1;flex-direction:column;justify-content:center;gap:3px;padding:4px 1px;font-size:0}
+  .sidebar .nav-item svg{width:19px;height:19px}
+  .sidebar-bottom{display:contents}
+  .sidebar .logout{display:flex;flex:0 0 38px;width:38px;min-height:56px;justify-content:center;padding:0}
+  .main-area{min-width:0;margin-left:0;padding-bottom:calc(62px + env(safe-area-inset-bottom))}
+  .topbar{padding:0 14px}
+  .breadcrumb{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .page{min-width:0;padding:24px 14px 30px}
+  .page-header{gap:13px}
+  .page-header>div{min-width:0}
+  .page-header h1{font-size:22px;overflow-wrap:anywhere}
+  .page-header>.button,.page-header>.action-group{align-self:stretch}
+  .panel-heading{align-items:flex-start;flex-wrap:wrap}
+  .downloads-grid{grid-template-columns:minmax(0,1fr)}
+  .download-card{min-width:0}
+  .download-card>div:last-child{min-width:0}
+  .button{min-height:42px}
+  input,select{min-height:42px}
+  .editor-file input{width:min(160px,42vw)}
+  .editor-options{flex-wrap:wrap}
+  .editor-options label{flex:1 1 40%}
+  .editor-limit{width:100%}
+  .history-tools{flex-wrap:wrap;gap:9px}
+  .search-field{width:100%;max-width:none}
+  .auth-shell{min-height:100svh;padding:16px}
+  .auth-card{padding:26px 20px}
+}

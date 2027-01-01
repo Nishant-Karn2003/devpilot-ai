@@ -109,10 +109,10 @@ function Workspace({ onLogout }: { onLogout: () => void }) {
       <Link to="/" className="brand"><img className="brand-logo" src={`${import.meta.env.BASE_URL}devpilot-logo.svg`} alt="" /><span>DevPilot <b>AI</b></span></Link>
       <div className="workspace-select"><span className="workspace-icon">D</span><span><b>Personal workspace</b><small>Local account</small></span><ChevronDown size={15} /></div>
       <p className="nav-label">WORKSPACE</p>
-      <nav>{links.map(({ to, label, icon: Icon, end }) => <NavLink key={to} to={to} end={end} className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}><Icon size={17} />{label}</NavLink>)}</nav>
+      <nav>{links.map(({ to, label, icon: Icon, end }) => <NavLink key={to} to={to} end={end} aria-label={label} title={label} className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}><Icon size={17} />{label}</NavLink>)}</nav>
       <div className="sidebar-bottom">
         <div className="system-state"><span className={`pulse ${health.data ? 'ok' : ''}`} /><span>{health.isLoading ? 'Connecting to API' : health.isError ? 'API unavailable' : 'Analysis services online'}</span><span className="state-dot" /></div>
-        <button className="nav-item logout" onClick={onLogout}><LogOut size={17} />Sign out</button>
+        <button className="nav-item logout" aria-label="Sign out" title="Sign out" onClick={onLogout}><LogOut size={17} />Sign out</button>
         <div className="profile"><span className="avatar">DP</span><div><b>Developer</b><small>Personal account</small></div><button aria-label="Sign out" onClick={onLogout}><LogOut size={15} /></button></div>
       </div>
     </aside>
