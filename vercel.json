@@ -1,6 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "buildCommand": "python -m pip install -r requirements.txt && cd backend && python -m alembic upgrade head && cd ../frontend && npm ci && npm run build",
+  "buildCommand": "cd backend && python -m alembic upgrade head && cd ../frontend && npm ci && npm run build",
   "outputDirectory": "frontend/dist",
   "rewrites": [
     { "source": "/api/:path*", "destination": "/api/index" },
