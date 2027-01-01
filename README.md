@@ -62,7 +62,7 @@ instance to avoid exhausting the database pool.
 - ESLint-backed JavaScript/TypeScript analysis when the adjacent frontend dependencies are installed; a clearly labelled delimiter validator is used when ESLint is unavailable.
 - Manual unified-diff submission for supported source paths. Only added lines are analyzed; reports identify that fragment scope.
 - Findings normalized with rule, analyzer, severity, category, origin, location, evidence, remediation, stable fingerprint, and deduplication.
-- Persisted background-task status and report history; report/overview endpoints and a real-data dashboard.
+- Synchronous, persisted source/diff reports that finish before submission returns; report/overview endpoints and a real-data dashboard.
 - Configurable-at-deployment OpenAI-compatible structured review, with backend-only credentials, secret-pattern redaction before transmission, evidence/location validation, and explicit provider errors.
 - A conservative Python unused-import patch preview. Users can accept/reject its recorded suggestion, but no workspace/repository file is ever changed.
 - Per-analysis severity threshold and syntax quality-gate results.
@@ -76,7 +76,7 @@ instance to avoid exhausting the database pool.
 
 This initial delivery does **not** include local repository browsing or Git inspection, GitHub App/OAuth integration, full changed-line mapping/baseline comparison, offline vulnerability data, Bandit normalization for submitted code, general-purpose LLM patch generation, generated test suites, test execution, coverage collection, saved/global quality-gate policies, database-backed durable queue/retries/cancellation, pagination UI, or rate limiting. Dependency scans use the real OSV API only for exact resolved versions; they fail visibly if the service is unavailable and do not invent CVEs. The `bandit` package is used to scan the backend project in CI/local checks, not as a per-submission API analyzer.
 
-FastAPI `BackgroundTasks` persist queued/running/completed/failed state but are process-local and are not a durable queue. If the API stops during analysis, queued/running work may need operator recovery. JavaScript/TypeScript checks are not a type-check or proof of syntax when ESLint is absent. Diff findings use added-line fragment coordinates, not original-file coordinates, and a diff request is limited to one changed source file. There is no sandbox; arbitrary test execution is not offered.
+Dependency scans use FastAPI `BackgroundTasks` and persist queued/running/completed/failed state, but these tasks are process-local and are not a durable queue. If the API stops during a dependency scan, queued/running work may need operator recovery. Source and diff analysis runs in the request so serverless deployments cannot drop report work after returning a queued response. JavaScript/TypeScript checks are not a type-check or proof of syntax when ESLint is absent. Diff findings use added-line fragment coordinates, not original-file coordinates, and a diff request is limited to one changed source file. There is no sandbox; arbitrary test execution is not offered.
 
 See [architecture](docs/ARCHITECTURE.md), [API guide](docs/API.md), [testing guide](docs/TESTING.md), [security model](docs/SECURITY.md), [threat model](docs/THREAT-MODEL.md), and [troubleshooting](docs/TROUBLESHOOTING.md).
 

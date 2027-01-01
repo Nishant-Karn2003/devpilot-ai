@@ -9,10 +9,10 @@ Base URL for local work is `http://127.0.0.1:8000`. Interactive OpenAPI is avail
 
 ## Source and reports
 
-- `POST /api/analyses` — JSON `{ "code": "...", "language": "python|javascript|typescript", "file_name": "src/example.py" }`; returns `202` with an analysis job/report identifier.
+- `POST /api/analyses` — JSON `{ "code": "...", "language": "python|javascript|typescript", "file_name": "src/example.py" }`; returns `200` with the completed analysis report.
 - `GET /api/analyses?limit=20&offset=0` — current account's paginated reports.
 - `GET /api/analyses/{analysis_id}` — status, findings, analyzer summary and quality-gate result.
-- `POST /api/diffs` — JSON `{ "diff": "unified diff text" }`; supported files only. Added lines are analyzed as a fragment.
+- `POST /api/diffs` — JSON `{ "diff": "unified diff text" }`; supported files only. Added lines are analyzed as a fragment and the completed report is returned.
 - `POST /api/dependency-scans` — JSON `{ "ecosystem": "python|npm", "manifest": "...", "lockfile": "..." }`; persists an inventory and queries OSV for exact versions only.
 - `GET /api/dependency-scans?limit=20&offset=0` and `GET /api/dependency-scans/{scan_id}` — current account's scan history/report.
 - `GET /api/analytics/overview` — aggregate snapshot calculated from this account's stored analyses.

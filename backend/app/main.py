@@ -422,10 +422,9 @@ def me(user: User = Depends(current_user)):
     return {"id": user.id, "email": user.email, "created_at": user.created_at}
 
 
-@app.post("/api/analyses", response_model=AnalysisResponse, status_code=status.HTTP_202_ACCEPTED)
+@app.post("/api/analyses", response_model=AnalysisResponse)
 def submit_analysis(
     payload: AnalysisRequest,
-    background: BackgroundTasks,
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
 ):
@@ -443,7 +442,8 @@ def submit_analysis(
     db.add(AuditEvent(user_id=user.id, action="analysis.submitted", resource_id=analysis.id))
     db.commit()
     db.refresh(analysis)
-    background.add_task(run_analysis, analysis.id)
+    run_analysis(analysis.id)
+    db.refresh(analysis)
     return analysis
 
 
@@ -847,10 +847,9 @@ def analytics(db: Session = Depends(get_db), user: User = Depends(current_user))
     }
 
 
-@app.post("/api/diffs", response_model=AnalysisResponse, status_code=status.HTTP_202_ACCEPTED)
+@app.post("/api/diffs", response_model=AnalysisResponse)
 def submit_diff(
     payload: DiffRequest,
-    background: BackgroundTasks,
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
 ):
@@ -884,7 +883,8 @@ def submit_diff(
     db.add(AuditEvent(user_id=user.id, action="diff.submitted", resource_id=analysis.id))
     db.commit()
     db.refresh(analysis)
-    background.add_task(run_analysis, analysis.id)
+    run_analysis(analysis.id)
+    db.refresh(analysis)
     return analysis
 
 

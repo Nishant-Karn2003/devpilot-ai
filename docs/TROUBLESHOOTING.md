@@ -19,7 +19,7 @@ Compose builds its PostgreSQL URL from `.env` values. If a database password con
 
 ## Reports show queued/running for too long
 
-Analysis tasks run in FastAPI's process-local background executor and have no durable recovery mechanism. Inspect API logs for the report identifier and exception type. Restarting the API may strand a job; do not delete database rows as a recovery shortcut. For dependency scans, check outbound HTTPS access to `api.osv.dev`. External scans return a failed job with an explicit message when the provider is not reachable.
+Source and diff analysis runs before the submission response is returned. Reports left queued/running from an older deployment will not be resumed automatically; resubmit the source to create a fresh report. Do not delete database rows as a recovery shortcut. Dependency scans still run as process-local background tasks and may be stranded if the API stops; check outbound HTTPS access to `api.osv.dev`, and review the scan's visible failure message if the provider is unreachable.
 
 ## JavaScript/TypeScript shows “source-validator”
 

@@ -2,7 +2,7 @@
 
 ## Shape
 
-DevPilot is a modular monolith: a React/TypeScript single-page application, a synchronous FastAPI application, SQLAlchemy persistence, and Alembic migrations. PostgreSQL is the Compose database; the same model layer supports SQLite. There is no Redis/task queue because current analysis is bounded, text-only, and short-running. FastAPI `BackgroundTasks` keeps submission responses non-blocking but does not provide durable delivery; this tradeoff is explicit and is not suitable for reliability-critical production jobs.
+DevPilot is a modular monolith: a React/TypeScript single-page application, a synchronous FastAPI application, SQLAlchemy persistence, and Alembic migrations. PostgreSQL is the Compose database; the same model layer supports SQLite. Bounded source/diff analysis runs within its request; dependency scans use FastAPI `BackgroundTasks`, which are process-local and do not provide durable delivery.
 
 ```text
 Browser (React + Query + Monaco)
@@ -17,8 +17,8 @@ ESLint CLI (only when installed) + built-in Python AST and secret-pattern analyz
 ## Analysis flow
 
 1. Validate authenticated request fields, language, filename path, and byte limit.
-2. Persist a `queued` analysis owned by the user and schedule its identifier with FastAPI.
-3. Mark it running, analyze the stored source as data (never execute it), normalize/deduplicate findings, evaluate the configured default severity threshold, and persist results and completion time.
+2. Persist an analysis owned by the user, mark it running, and analyze the stored source as data (never execute it).
+3. Normalize/deduplicate findings, evaluate the configured default severity threshold, and persist results and completion time before returning the report.
 4. On failure, record a generic user-visible message and log only analysis ID and exception type; do not log source, secrets, provider tokens, or database exception payloads.
 5. Reports and analytics always filter by the owning user.
 

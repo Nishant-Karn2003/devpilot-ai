@@ -61,7 +61,9 @@ def test_registration_requires_auth_for_analyses_and_persists_analysis(client):
             "file_name": "sample.py",
         },
     )
-    assert response.status_code == 202
+    assert response.status_code == 200
+    assert response.json()["status"] == "completed"
+    assert response.json()["findings"][0]["rule_id"] == "python.unused-import"
     analysis_id = response.json()["id"]
     report = client.get(f"/api/analyses/{analysis_id}", headers=headers)
     assert report.status_code == 200
@@ -96,7 +98,8 @@ def test_diff_upload_analyzes_additions_without_repository_access(client):
             "diff": "diff --git a/new.py b/new.py\n+++ b/new.py\n@@ -0,0 +1 @@\n+import os\n",
         },
     )
-    assert response.status_code == 202
+    assert response.status_code == 200
+    assert response.json()["status"] == "completed"
     assert response.json()["mode"] == "diff"
     report = client.get(f"/api/analyses/{response.json()['id']}", headers=headers).json()
     assert report["findings"][0]["file_path"] == "new.py"
