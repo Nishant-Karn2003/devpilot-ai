@@ -20,7 +20,7 @@ def build_engine(database_url: str):
     options = {"pool_pre_ping": True}
     if is_postgres:
         options.update(
-            connect_args={"sslmode": "require"},
+            connect_args={"sslmode": "require", "prepare_threshold": None},
             pool_size=1,
             max_overflow=0,
             pool_recycle=300,

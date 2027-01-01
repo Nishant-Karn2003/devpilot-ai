@@ -53,7 +53,8 @@ dedicated Supabase project is in `ap-south-1`. Set Vercel's Production `DEVPILOT
 project's transaction-pooler connection string, using the `postgresql+psycopg://` scheme and TLS
 (`sslmode=require`). Store it as a protected secret; do not commit it. Each Vercel build runs Alembic
 migrations before building the frontend. The serverless SQLAlchemy pool is capped at one connection per
-instance to avoid exhausting the database pool.
+instance to avoid exhausting the database pool. Psycopg automatic prepared statements are disabled for
+compatibility with transaction pooling.
 
 ## What is implemented
 
