@@ -195,8 +195,8 @@ def resolve_problem(payload: ClassificationRequest, user: User = Depends(current
         "platform": classification["engine"],
         "manual_input_required": True,
         "message": (
-            "Automatic metadata extraction is not configured for this platform. "
-            "Submit the problem statement manually."
+            "Automatic problem metadata is unavailable for this platform. "
+            "Open the problem on its source site and paste supported solution source into DevPilot for static checks."
         ),
     }
 

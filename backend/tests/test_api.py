@@ -171,6 +171,19 @@ def test_universal_input_classification_is_deterministic(client):
     assert problem.json()["engine"] == "codeforces"
 
 
+def test_unsupported_problem_resolution_explains_manual_solution_review(client):
+    token = register(client)
+    response = client.post(
+        "/api/problems/resolve",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"input": "https://leetcode.com/problems/two-sum/"},
+    )
+    assert response.status_code == 200
+    assert response.json()["platform"] == "leetcode"
+    assert response.json()["manual_input_required"] is True
+    assert "paste supported solution source" in response.json()["message"]
+
+
 def test_password_reset_uses_otp_and_updates_password(client):
     register(client)
     forgot = client.post("/api/auth/forgot-password", json={"email": "dev@example.com"})

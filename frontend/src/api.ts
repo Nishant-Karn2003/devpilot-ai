@@ -47,6 +47,35 @@ export type OTPChallenge = {
   resend_after_seconds: number;
   delivery_status: 'sent' | 'failed';
 };
+export type Classification = {
+  category: string;
+  engine: string;
+  confidence: number;
+  metadata: Record<string, unknown>;
+  needs_clarification: boolean;
+};
+export type GitHubRepositoryMetadata = {
+  name: string | null;
+  full_name: string | null;
+  description: string | null;
+  primary_language: string | null;
+  private: boolean | null;
+  default_branch: string | null;
+  html_url: string | null;
+  archived: boolean | null;
+  open_issues: number | null;
+};
+export type ProblemResolution =
+  | { platform: string; manual_input_required: true; message: string }
+  | {
+      platform: string;
+      title: string;
+      problem_id: string;
+      difficulty: number | null;
+      tags: string[];
+      official: boolean;
+      rating_source: string;
+    };
 export async function registerAccount(input: {
   full_name: string;
   email: string;
@@ -75,13 +104,11 @@ export async function resendOTP(challengeId: string) {
 }
 
 export const api = {
-  classify: (input: string) => request<{
-    category: string; engine: string; confidence: number; metadata: Record<string, unknown>; needs_clarification: boolean;
-  }>('/api/classify', { method: 'POST', body: JSON.stringify({ input }) }),
-  resolveProblem: (input: string) => request<Record<string, unknown>>('/api/problems/resolve', {
+  classify: (input: string) => request<Classification>('/api/classify', { method: 'POST', body: JSON.stringify({ input }) }),
+  resolveProblem: (input: string) => request<ProblemResolution>('/api/problems/resolve', {
     method: 'POST', body: JSON.stringify({ input }),
   }),
-  githubRepository: (input: string) => request<Record<string, unknown>>('/api/github/repository', {
+  githubRepository: (input: string) => request<GitHubRepositoryMetadata>('/api/github/repository', {
     method: 'POST', body: JSON.stringify({ input }),
   }),
   overview: () => request<Overview>('/api/analytics/overview'),

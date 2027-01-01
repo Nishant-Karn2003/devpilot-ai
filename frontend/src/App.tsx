@@ -2,13 +2,34 @@ import { useEffect, useState } from 'react';
 import Editor from '@monaco-editor/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Activity, AlertTriangle, ArrowUpRight, Check, ChevronDown, Code2, Download, FileCode2, GitPullRequest, History, LayoutDashboard, LockKeyhole, LogOut, Package, Plus, Search, Settings2, ShieldCheck, Smartphone, Sparkles, X } from 'lucide-react';
-import { Link, NavLink, Route, Routes, useNavigate, useParams } from 'react-router-dom';
+import { Link, NavLink, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { api, getToken, loginAccount, registerAccount, resendOTP, saveToken, verifyOTP } from './api';
 import { getInstallInstructions, hasInstallPrompt, promptInstall, subscribeToInstallPrompt } from './pwa-install';
+import type { Classification, GitHubRepositoryMetadata, ProblemResolution } from './api';
 import type { Analysis, Finding, PatchSuggestion, Severity } from './types';
 
 const severityOrder: Severity[] = ['critical', 'high', 'medium', 'low', 'info'];
 const prettyDate = (value: string) => new Date(value).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+
+type AnalyzerRouteState = {
+  code?: string;
+  fileName?: string;
+  language?: 'python' | 'javascript' | 'typescript';
+};
+type SubmissionResolution =
+  | { kind: 'repository'; data: GitHubRepositoryMetadata }
+  | { kind: 'problem'; data: ProblemResolution }
+  | null;
+type ResolvedSubmission = { classification: Classification; resolution: SubmissionResolution };
+
+function getSourceLanguage(classification: Classification, input: string): AnalyzerRouteState['language'] | null {
+  const detected = classification.metadata.language;
+  if (detected === 'python') return 'python';
+  if (detected === 'javascript') {
+    return /\b(?:interface\s+\w+|type\s+\w+\s*=|enum\s+\w+)/.test(input) ? 'typescript' : 'javascript';
+  }
+  return null;
+}
 
 function App() {
   const queryClient = useQueryClient();
@@ -142,30 +163,62 @@ function OverviewPage({ data, loading, error }: { data?: Awaited<ReturnType<type
   const colors: Record<string, string> = { critical: '#fb7185', high: '#fb923c', medium: '#fbbf24', low: '#60a5fa', info: '#a78bfa' };
   const [submission, setSubmission] = useState('');
   const [classificationError, setClassificationError] = useState('');
-  const [classification, setClassification] = useState<Awaited<ReturnType<typeof api.classify>> | null>(null);
+  const [resolvedSubmission, setResolvedSubmission] = useState<ResolvedSubmission | null>(null);
   const navigate = useNavigate();
+  const repository = useMutation({
+    mutationFn: (input: string) => api.githubRepository(input),
+    onSuccess: data => setResolvedSubmission(current => current ? { ...current, resolution: { kind: 'repository', data } } : current),
+    onError: (failure: Error) => setClassificationError(`Could not retrieve public repository metadata: ${failure.message}`),
+  });
+  const problem = useMutation({
+    mutationFn: (input: string) => api.resolveProblem(input),
+    onSuccess: data => setResolvedSubmission(current => current ? { ...current, resolution: { kind: 'problem', data } } : current),
+    onError: (failure: Error) => setClassificationError(`Could not retrieve problem metadata: ${failure.message}`),
+  });
   const classify = useMutation({
-    mutationFn: () => api.classify(submission),
-    onSuccess: async result => {
-      setClassification(result);
+    mutationFn: api.classify,
+    onMutate: () => {
+      setResolvedSubmission(null);
       setClassificationError('');
-      if (result.category === 'source_code' && !result.needs_clarification) navigate('/analyze');
+    },
+    onSuccess: (classification, input) => {
+      setResolvedSubmission({ classification, resolution: null });
+      if (classification.needs_clarification) return;
+      if (classification.category === 'source_code') {
+        const language = getSourceLanguage(classification, input);
+        if (language) {
+          navigate('/analyze', {
+            state: {
+              code: input,
+              language,
+              fileName: language === 'python' ? 'solution.py' : language === 'typescript' ? 'solution.ts' : 'solution.js',
+            } satisfies AnalyzerRouteState,
+          });
+        }
+        return;
+      }
+      if (classification.category === 'github' && classification.engine === 'repository') {
+        repository.mutate(input);
+      } else if (classification.category === 'competitive_programming') {
+        problem.mutate(input);
+      }
     },
     onError: (failure: Error) => setClassificationError(failure.message),
   });
+  const resolving = repository.isPending || problem.isPending;
   return <section className="page">
     <PageHeader kicker="YOUR ENGINEERING PULSE" title="Overview" description="A live snapshot of your analyzed source and review activity." action={<Link className="button primary" to="/analyze"><Plus size={17} />New analysis</Link>} />
     <div className="panel universal-input">
-      <div className="panel-heading"><div><h2>Universal intelligence input</h2><p>Paste a repository, coding challenge URL, or source code.</p></div></div>
+      <div className="panel-heading"><div><h2>Universal intelligence input</h2><p>Paste a public GitHub repository, supported problem URL, or Python/JavaScript/TypeScript source.</p></div></div>
       <div className="dependency-fields">
-        <textarea aria-label="Universal analysis input" value={submission} onChange={event => setSubmission(event.target.value)} placeholder="Paste your GitHub repository, LeetCode problem, coding challenge URL, or source code..." />
+        <textarea aria-label="Universal analysis input" value={submission} onChange={event => setSubmission(event.target.value)} placeholder="Paste a GitHub repository URL, LeetCode or Codeforces URL, or supported source code..." />
       </div>
       <div className="editor-footer">
-        <span>{classification ? `Detected: ${classification.category.replace('_', ' ')} → ${classification.engine}` : 'URL patterns are checked before AI-assisted classification.'}</span>
-        <button className="button primary" disabled={!submission.trim() || classify.isPending} onClick={() => classify.mutate()}><Search size={16} />{classify.isPending ? 'Classifying…' : 'Analyze submission'}<ArrowUpRight size={15} /></button>
+        <span>{resolvedSubmission ? `Detected: ${resolvedSubmission.classification.category.replace('_', ' ')} → ${resolvedSubmission.classification.engine}` : 'Source checks are static; submitted code is not executed.'}</span>
+        <button className="button primary" disabled={!submission.trim() || classify.isPending || resolving} onClick={() => classify.mutate(submission)}><Search size={16} />{classify.isPending ? 'Classifying…' : resolving ? 'Retrieving details…' : 'Analyze submission'}<ArrowUpRight size={15} /></button>
       </div>
       {classificationError && <ErrorNotice message={classificationError} />}
-      {classification?.needs_clarification && <div className="notice-box"><AlertTriangle size={17} /><span>The submission was not identified confidently. Clarify whether it is a repository, problem, or source code.</span></div>}
+      {resolvedSubmission && <SubmissionResultCard result={resolvedSubmission} resolving={resolving} />}
     </div>
     {error && <ErrorNotice message={error.message} />}
     {loading ? <Loading /> : data && <><div className="metrics-grid">
@@ -185,15 +238,76 @@ function OverviewPage({ data, loading, error }: { data?: Awaited<ReturnType<type
   </section>;
 }
 
+function SubmissionResultCard({ result, resolving }: { result: ResolvedSubmission; resolving: boolean }) {
+  const { classification, resolution } = result;
+  if (classification.needs_clarification) {
+    return <div className="notice-box"><AlertTriangle size={17} /><span>We could not identify this input. Paste Python, JavaScript, or TypeScript source, a public GitHub repository URL, or a supported problem URL.</span></div>;
+  }
+
+  if (classification.category === 'github') {
+    if (classification.engine !== 'repository') {
+      return <div className="notice-box"><AlertTriangle size={17} /><span>GitHub pull-request and commit links are recognized, but only public repository metadata is currently available. Paste supported source code for analysis.</span></div>;
+    }
+    if (resolving) return <div className="submission-result panel"><Loading /></div>;
+    if (resolution?.kind !== 'repository') {
+      return <div className="notice-box"><AlertTriangle size={17} /><span>Repository metadata could not be loaded. Check that the repository is public and the URL is correct.</span></div>;
+    }
+    const repository = resolution.data;
+    return <section className="submission-result panel" aria-live="polite">
+      <h3>{repository.full_name ?? repository.name ?? 'GitHub repository'}</h3>
+      <p>{repository.description || 'No repository description provided.'}</p>
+      <div className="submission-metadata">
+        <div><small>Primary language</small><b>{repository.primary_language ?? 'Not reported'}</b></div>
+        <div><small>Default branch</small><b>{repository.default_branch ?? 'Not reported'}</b></div>
+        <div><small>Open issues</small><b>{repository.open_issues ?? 'Not reported'}</b></div>
+        <div><small>Status</small><b>{repository.archived ? 'Archived' : 'Active'}</b></div>
+      </div>
+      <div className="submission-actions">
+        {repository.html_url && <a className="text-link" href={repository.html_url} target="_blank" rel="noreferrer">View repository <ArrowUpRight size={14} /></a>}
+        <Link className="text-link" to="/analyze">Open source analyzer <ArrowUpRight size={14} /></Link>
+      </div>
+      <p className="submission-note">This view retrieves public metadata only; it does not download repository files. Paste a supported source file into Code analysis for static checks.</p>
+    </section>;
+  }
+
+  if (classification.category === 'competitive_programming') {
+    if (resolving) return <div className="submission-result panel"><Loading /></div>;
+    if (resolution?.kind !== 'problem') {
+      return <div className="notice-box"><AlertTriangle size={17} /><span>Problem details could not be loaded. You can still open Code analysis and paste supported solution source.</span></div>;
+    }
+    const problem = resolution.data;
+    if ('manual_input_required' in problem) {
+      return <section className="submission-result panel" aria-live="polite">
+        <h3>{problem.platform} problem link detected</h3>
+        <p>{problem.message} DevPilot does not fetch or reproduce problem statements, execute solutions, or judge algorithmic correctness.</p>
+        <Link className="button secondary" to="/analyze" state={{ code: '', fileName: 'solution.py', language: 'python' }}>Review my solution source</Link>
+      </section>;
+    }
+    return <section className="submission-result panel" aria-live="polite">
+      <h3>{problem.title}</h3>
+      <p>Official {problem.platform} problem metadata · ID {problem.problem_id} · Rating {problem.difficulty ?? 'unrated'}</p>
+      <p className="submission-note">Tags: {problem.tags.length ? problem.tags.join(', ') : 'None reported'}. Static source checks do not determine whether a solution passes the problem.</p>
+      <Link className="button secondary" to="/analyze" state={{ code: '', fileName: 'solution.py', language: 'python' }}>Review my solution source</Link>
+    </section>;
+  }
+
+  if (classification.category === 'source_code') {
+    return <div className="notice-box"><AlertTriangle size={17} /><span>Automatic language detection did not match a supported analyzer. DevPilot currently analyzes Python, JavaScript, and TypeScript source.</span></div>;
+  }
+  return <div className="notice-box"><AlertTriangle size={17} /><span>Paste supported source code or a supported URL. Free-form questions are not analyzed by this submission flow.</span></div>;
+}
+
 function Metric({ icon, label, value, detail }: { icon: React.ReactNode; label: string; value: React.ReactNode; detail: string }) {
   return <div className="metric-card"><div className="metric-top"><span>{label}</span><i>{icon}</i></div><strong>{value}</strong><small>{detail}</small></div>;
 }
 
 function AnalyzePage() {
-  const [language, setLanguage] = useState('python');
+  const location = useLocation();
+  const routeState = location.state as AnalyzerRouteState | null;
+  const [language, setLanguage] = useState<string>(routeState?.language ?? 'python');
   const [gateThreshold, setGateThreshold] = useState('high');
-  const [filename, setFilename] = useState('main.py');
-  const [code, setCode] = useState('import os\n\n\ndef load_config(path):\n    try:\n        with open(path) as file:\n            return file.read()\n    except:\n        return None\n');
+  const [filename, setFilename] = useState(routeState?.fileName ?? 'main.py');
+  const [code, setCode] = useState(routeState?.code ?? 'import os\n\n\ndef load_config(path):\n    try:\n        with open(path) as file:\n            return file.read()\n    except:\n        return None\n');
   const [error, setError] = useState('');
   const client = useQueryClient();
   const navigate = useNavigate();
