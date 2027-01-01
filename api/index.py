@@ -12,7 +12,4 @@ else:
     os.environ.setdefault("DEVPILOT_DATABASE_URL", "sqlite:////tmp/devpilot.db")
 os.environ.setdefault("DEVPILOT_ENVIRONMENT", "production")
 
-from app.database import Base, engine
 from app.main import app
-
-Base.metadata.create_all(engine)

@@ -48,8 +48,12 @@ production environment variable `DEVPILOT_FRONTEND_ORIGIN` as `https://nishant-k
 browser CORS. The Windows installer is served from the public Vercel production deployment and excluded
 from the Pages artifact because it exceeds GitHub Pages' per-file limit.
 
-The current Vercel API uses ephemeral SQLite storage and is not suitable for durable public accounts or
-reports. Configure a persistent PostgreSQL database before relying on public user data.
+Production requires PostgreSQL; SQLite remains available only for local development and tests. The
+dedicated Supabase project is in `ap-south-1`. Set Vercel's Production `DEVPILOT_DATABASE_URL` to the
+project's transaction-pooler connection string, using the `postgresql+psycopg://` scheme and TLS
+(`sslmode=require`). Store it as a protected secret; do not commit it. Each Vercel build runs Alembic
+migrations before building the frontend. The serverless SQLAlchemy pool is capped at one connection per
+instance to avoid exhausting the database pool.
 
 ## What is implemented
 

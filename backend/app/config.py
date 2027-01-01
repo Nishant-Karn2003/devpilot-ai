@@ -36,6 +36,10 @@ class Settings(BaseSettings):
             self.jwt_secret == DEVELOPMENT_JWT_SECRET or len(self.jwt_secret) < 32
         ):
             raise ValueError("Production requires a non-development JWT secret of at least 32 characters")
+        if self.environment == "production" and not self.database_url.startswith(
+            ("postgres://", "postgresql://", "postgresql+psycopg://")
+        ):
+            raise ValueError("Production requires a persistent PostgreSQL database URL")
         return self
 
 
