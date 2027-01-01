@@ -47,7 +47,7 @@ jobs:
         env:
           VITE_BASE_PATH: /devpilot-ai/
           VITE_API_BASE_URL: https://devpilot-ai-eight-drab.vercel.app
-          VITE_DOWNLOAD_BASE_URL: https://devpilot-4osh3tbyx-nishant-f19e.vercel.app/
+          VITE_DOWNLOAD_BASE_URL: https://devpilot-ai-eight-drab.vercel.app/
 
       - name: Add SPA fallback
         run: cp frontend/dist/index.html frontend/dist/404.html
