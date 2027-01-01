@@ -15,13 +15,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
+from app.algorithm_review import review_problem_solution
 from app.analysis import FindingData, analyze_source, redact_secrets
 from app.classification import classify_input
 from app.config import get_settings
 from app.database import SessionLocal, get_db
 from app.dependencies import ManifestError, VulnerabilityServiceError, inspect_manifest, query_osv
 from app.email import EmailDeliveryError, otp_email_template, send_email
-from app.external import ExternalServiceError, codeforces_problem, github_repository
+from app.external import ExternalServiceError, codeforces_problem, github_repository, github_repository_sources
 from app.llm import ProviderError, request_review
 from app.models import Analysis, AuditEvent, DependencyScan, Finding, OTPChallenge, PatchSuggestion, User
 from app.quality import evaluate_quality_gate
@@ -211,6 +212,38 @@ def resolve_github_repository(payload: ClassificationRequest, user: User = Depen
         return github_repository(metadata["owner"], metadata["repository"])
     except ExternalServiceError as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
+
+
+@app.post("/api/github/repository/analyze", response_model=AnalysisResponse)
+def analyze_github_repository(
+    payload: ClassificationRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    classification = classify_input(payload.input)
+    if classification["engine"] != "repository":
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Submission is not a GitHub repository URL")
+    metadata = classification["metadata"]
+    try:
+        repository_data = github_repository_sources(metadata["owner"], metadata["repository"])
+    except ExternalServiceError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
+
+    analysis = Analysis(
+        owner_id=user.id,
+        language="mixed",
+        source_name=repository_data["metadata"]["full_name"],
+        source_code=json.dumps(repository_data, ensure_ascii=False),
+        mode="repository",
+        gate_threshold="high",
+    )
+    db.add(analysis)
+    db.add(AuditEvent(user_id=user.id, action="repository.analyzed", resource_id=analysis.id))
+    db.commit()
+    db.refresh(analysis)
+    run_analysis(analysis.id)
+    db.refresh(analysis)
+    return analysis
 
 
 def _issue_otp(
@@ -442,12 +475,12 @@ def submit_analysis(
     db.add(AuditEvent(user_id=user.id, action="analysis.submitted", resource_id=analysis.id))
     db.commit()
     db.refresh(analysis)
-    run_analysis(analysis.id)
+    run_analysis(analysis.id, payload.problem_url)
     db.refresh(analysis)
     return analysis
 
 
-def run_analysis(analysis_id: str) -> None:
+def run_analysis(analysis_id: str, problem_url: str | None = None) -> None:
     db = SessionLocal()
     try:
         analysis = db.get(Analysis, analysis_id)
@@ -455,11 +488,39 @@ def run_analysis(analysis_id: str) -> None:
             return
         analysis.status = "running"
         db.commit()
-        findings, summary = analyze_source(
-            analysis.source_code,
-            analysis.language,
-            _analysis_file_path(analysis),
-        )
+        if analysis.mode == "repository":
+            repository_data = json.loads(analysis.source_code)
+            file_results = [
+                analyze_source(source["code"], source["language"], source["path"], use_eslint=False)
+                for source in repository_data["files"]
+            ]
+            findings = [finding for file_findings, _ in file_results for finding in file_findings]
+            summary = {
+                "syntax_valid": all(item["syntax_valid"] for _, item in file_results),
+                "finding_count": len(findings),
+                "analyzers": sorted({name for _, item in file_results for name in item["analyzers"]}),
+                "repository": {
+                    "url": repository_data["metadata"]["html_url"],
+                    "default_branch": repository_data["metadata"]["default_branch"],
+                    "files_analyzed": len(repository_data["files"]),
+                    "files_available": repository_data["files_available"],
+                    "truncated": repository_data["truncated"],
+                    "analyzer_note": (
+                        "Repository ESLint configuration is not executed; "
+                        "JavaScript/TypeScript uses delimiter checks."
+                    ),
+                },
+            }
+        else:
+            findings, summary = analyze_source(
+                analysis.source_code,
+                analysis.language,
+                _analysis_file_path(analysis),
+            )
+            algorithm_review = review_problem_solution(analysis.source_code, analysis.language, problem_url)
+            if algorithm_review is not None:
+                summary["algorithm_review"] = algorithm_review
+                summary["problem_url"] = problem_url
         analysis.findings = [
             Finding(
                 fingerprint=item.fingerprint,

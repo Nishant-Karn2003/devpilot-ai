@@ -45,7 +45,12 @@ def finding(**values) -> FindingData:
     return FindingData(**values)
 
 
-def analyze_source(code: str, language: str, file_path: str) -> tuple[list[FindingData], dict]:
+def analyze_source(
+    code: str,
+    language: str,
+    file_path: str,
+    use_eslint: bool = True,
+) -> tuple[list[FindingData], dict]:
     findings: list[FindingData] = []
     lines = code.splitlines()
     syntax_error = None
@@ -105,7 +110,7 @@ def analyze_source(code: str, language: str, file_path: str) -> tuple[list[Findi
                         )
                     )
             for name, node in imported.items():
-                if name not in used:
+                if name not in used and not _is_asgi_app_export(name, node, file_path):
                     findings.append(
                         finding(
                             file_path=file_path,
@@ -124,7 +129,7 @@ def analyze_source(code: str, language: str, file_path: str) -> tuple[list[Findi
                         )
                     )
     else:
-        eslint_findings, eslint_available = _run_eslint(code, language, file_path)
+        eslint_findings, eslint_available = _run_eslint(code, language, file_path) if use_eslint else ([], False)
         if eslint_available:
             findings.extend(eslint_findings)
             syntax_error = next(
@@ -190,6 +195,16 @@ def analyze_source(code: str, language: str, file_path: str) -> tuple[list[Findi
         "finding_count": len(ordered),
         "analyzers": analyzers,
     }
+
+
+def _is_asgi_app_export(name: str, node: ast.AST, file_path: str) -> bool:
+    return (
+        file_path.replace("\\", "/") == "api/index.py"
+        and name == "app"
+        and isinstance(node, ast.ImportFrom)
+        and node.level == 0
+        and node.module == "app.main"
+    )
 
 
 def _run_eslint(code: str, language: str, file_path: str) -> tuple[list[FindingData], bool]:

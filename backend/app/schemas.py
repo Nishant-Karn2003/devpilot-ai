@@ -1,6 +1,7 @@
 from datetime import datetime
 from pathlib import PurePosixPath, PureWindowsPath
 from typing import Literal
+from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
@@ -74,6 +75,7 @@ class AnalysisRequest(BaseModel):
     code: str = Field(min_length=1, max_length=100_000)
     language: Literal["python", "javascript", "typescript"]
     file_name: str = Field(default="pasted-source", min_length=1, max_length=255)
+    problem_url: str | None = Field(default=None, max_length=512)
     fail_on_severity: Literal["critical", "high", "medium", "low"] = "high"
 
     @field_validator("code")
@@ -93,6 +95,23 @@ class AnalysisRequest(BaseModel):
         if any(part in {".", ".."} for part in posix.parts) or any(part in {".", ".."} for part in windows.parts):
             raise ValueError("File name cannot traverse directories")
         return value
+
+    @field_validator("problem_url")
+    @classmethod
+    def validate_problem_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        parsed = urlparse(value.strip())
+        segments = parsed.path.strip("/").split("/")
+        if (
+            parsed.scheme != "https"
+            or parsed.hostname not in {"leetcode.com", "www.leetcode.com"}
+            or len(segments) < 2
+            or segments[0] != "problems"
+            or not segments[1]
+        ):
+            raise ValueError("Problem context must be a LeetCode problem URL")
+        return f"https://leetcode.com/problems/{segments[1]}/"
 
 
 class FindingResponse(BaseModel):

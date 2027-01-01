@@ -13,6 +13,17 @@ def test_python_ast_reports_unused_import_and_bare_except_with_locations():
     ]
 
 
+def test_python_ast_keeps_vercel_asgi_entrypoint_export():
+    findings, summary = analyze_source(
+        "from app.main import app\n",
+        "python",
+        "api/index.py",
+        use_eslint=False,
+    )
+    assert summary["syntax_valid"] is True
+    assert not any(item.rule_id == "python.unused-import" for item in findings)
+
+
 def test_invalid_python_reports_syntax_location():
     findings, summary = analyze_source("def broken(:\n", "python", "bad.py")
     assert summary["syntax_valid"] is False

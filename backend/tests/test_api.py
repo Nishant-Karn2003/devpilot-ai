@@ -5,6 +5,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.database import Base, get_db
+from app.external import ExternalServiceError
 from app.main import app
 from app.schemas import AIReviewItem, AIReviewResponse
 
@@ -185,6 +186,124 @@ def test_unsupported_problem_resolution_explains_manual_solution_review(client):
     assert response.json()["platform"] == "leetcode"
     assert response.json()["manual_input_required"] is True
     assert "paste supported solution source" in response.json()["message"]
+
+
+def test_two_sum_reports_complexity_and_a_safer_optimization(client):
+    headers = {"Authorization": f"Bearer {register(client)}"}
+    brute_force = client.post(
+        "/api/analyses",
+        headers=headers,
+        json={
+            "code": (
+                "def two_sum(nums, target):\n"
+                "    for i in range(len(nums)):\n"
+                "        for j in range(i + 1, len(nums)):\n"
+                "            if nums[i] + nums[j] == target:\n"
+                "                return [i, j]\n"
+                "    return []\n"
+            ),
+            "language": "python",
+            "file_name": "solution.py",
+            "problem_url": "https://leetcode.com/problems/two-sum/",
+        },
+    )
+    assert brute_force.status_code == 200
+    brute_review = brute_force.json()["summary"]["algorithm_review"]
+    assert brute_review["time_complexity"] == "O(n^2)"
+    assert brute_review["space_complexity"] == "O(1) auxiliary"
+    assert brute_review["recommended_time_complexity"] == "O(n) expected"
+    assert "complement" in brute_review["recommended_code"]
+
+    hash_map = client.post(
+        "/api/analyses",
+        headers=headers,
+        json={
+            "code": (
+                "def two_sum(nums, target):\n"
+                "    seen = {}\n"
+                "    for index, value in enumerate(nums):\n"
+                "        complement = target - value\n"
+                "        if complement in seen:\n"
+                "            return [seen[complement], index]\n"
+                "        seen[value] = index\n"
+                "    return []\n"
+            ),
+            "language": "python",
+            "file_name": "optimized.py",
+            "problem_url": "https://leetcode.com/problems/two-sum/",
+        },
+    )
+    optimized_review = hash_map.json()["summary"]["algorithm_review"]
+    assert optimized_review["strategy"] == "Single-pass hash map"
+    assert optimized_review["time_complexity"] == "O(n) expected"
+    assert optimized_review["recommended_code"] is None
+
+
+def test_analysis_rejects_non_leetcode_problem_context(client):
+    headers = {"Authorization": f"Bearer {register(client)}"}
+    response = client.post(
+        "/api/analyses",
+        headers=headers,
+        json={
+            "code": "print('safe')",
+            "language": "python",
+            "problem_url": "https://example.com/problems/two-sum",
+        },
+    )
+    assert response.status_code == 422
+
+
+def test_public_repository_analysis_persists_a_multifile_report(client, monkeypatch):
+    headers = {"Authorization": f"Bearer {register(client)}"}
+
+    def fake_sources(owner, repository):
+        assert (owner, repository) == ("Nishant-Karn2003", "northstar-productivity")
+        return {
+            "metadata": {
+                "full_name": "Nishant-Karn2003/northstar-productivity",
+                "html_url": "https://github.com/Nishant-Karn2003/northstar-productivity",
+                "default_branch": "main",
+            },
+            "files": [
+                {"path": "src/app.py", "language": "python", "code": "import os\nprint('ok')\n"},
+                {"path": "src/widget.ts", "language": "typescript", "code": "const ready = true;\n"},
+            ],
+            "files_available": 2,
+            "truncated": False,
+        }
+
+    monkeypatch.setattr("app.main.github_repository_sources", fake_sources)
+    response = client.post(
+        "/api/github/repository/analyze",
+        headers=headers,
+        json={"input": "https://github.com/Nishant-Karn2003/northstar-productivity"},
+    )
+    assert response.status_code == 200
+    report = response.json()
+    assert report["status"] == "completed"
+    assert report["mode"] == "repository"
+    assert report["summary"]["repository"]["files_analyzed"] == 2
+    assert "source-validator" in report["summary"]["analyzers"]
+    assert "eslint" not in report["summary"]["analyzers"]
+    assert report["findings"][0]["file_path"] == "src/app.py"
+    assert report["findings"][0]["rule_id"] == "python.unused-import"
+
+
+def test_repository_scan_exposes_external_service_status(client, monkeypatch):
+    headers = {"Authorization": f"Bearer {register(client)}"}
+
+    def fail_sources(_owner, _repository):
+        raise ExternalServiceError("External service returned HTTP 502")
+
+    monkeypatch.setattr("app.main.github_repository_sources", fail_sources)
+    response = client.post(
+        "/api/github/repository/analyze",
+        headers=headers,
+        json={"input": "https://github.com/Nishant-Karn2003/northstar-productivity"},
+    )
+
+    assert response.status_code == 502
+    assert response.json()["detail"] == "External service returned HTTP 502"
 
 
 def test_password_reset_uses_otp_and_updates_password(client):

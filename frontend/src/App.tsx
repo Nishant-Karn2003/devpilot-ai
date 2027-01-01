@@ -6,7 +6,7 @@ import { Link, NavLink, Route, Routes, useLocation, useNavigate, useParams } fro
 import { api, getToken, loginAccount, registerAccount, resendOTP, saveToken, verifyOTP } from './api';
 import { getInstallInstructions, hasInstallPrompt, promptInstall, subscribeToInstallPrompt } from './pwa-install';
 import type { Classification, GitHubRepositoryMetadata, ProblemResolution } from './api';
-import type { Analysis, Finding, PatchSuggestion, Severity } from './types';
+import type { AlgorithmReview, Analysis, Finding, PatchSuggestion, Severity } from './types';
 
 const severityOrder: Severity[] = ['critical', 'high', 'medium', 'low', 'info'];
 const prettyDate = (value: string) => new Date(value).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
@@ -15,6 +15,7 @@ type AnalyzerRouteState = {
   code?: string;
   fileName?: string;
   language?: 'python' | 'javascript' | 'typescript';
+  problemUrl?: string;
 };
 type SubmissionResolution =
   | { kind: 'repository'; data: GitHubRepositoryMetadata }
@@ -138,10 +139,11 @@ function Workspace({ onLogout }: { onLogout: () => void }) {
       </div>
     </aside>
     <main className="main-area">
-      <header className="topbar"><div className="breadcrumb">Workspace <span>/</span> <b><Routes><Route path="/analyze" element="Code analysis" /><Route path="/diff" element="Diff review" /><Route path="/dependencies" element="Dependencies" /><Route path="/history" element="Analysis history" /><Route path="/downloads" element="Downloads" /><Route path="/settings" element="Settings" /><Route path="/report/:id" element="Review report" /><Route path="*" element="Overview" /></Routes></b></div><div className="top-actions"><span className="api-status"><span className={`pulse ${health.data ? 'ok' : ''}`} />{health.isError ? 'API offline' : 'API connected'}</span><span className="avatar small">DP</span></div></header>
+      <header className="topbar"><div className="breadcrumb">Workspace <span>/</span> <b><Routes><Route path="/analyze" element="Code analysis" /><Route path="/compare" element="Compare solutions" /><Route path="/diff" element="Diff review" /><Route path="/dependencies" element="Dependencies" /><Route path="/history" element="Analysis history" /><Route path="/downloads" element="Downloads" /><Route path="/settings" element="Settings" /><Route path="/report/:id" element="Review report" /><Route path="*" element="Overview" /></Routes></b></div><div className="top-actions"><span className="api-status"><span className={`pulse ${health.data ? 'ok' : ''}`} />{health.isError ? 'API offline' : 'API connected'}</span><span className="avatar small">DP</span></div></header>
       <Routes>
         <Route path="/" element={<OverviewPage data={overview.data} loading={overview.isLoading} error={overview.error} />} />
         <Route path="/analyze" element={<AnalyzePage />} />
+        <Route path="/compare" element={<CompareSolutionsPage />} />
         <Route path="/diff" element={<DiffPage />} />
         <Route path="/dependencies" element={<DependenciesPage />} />
         <Route path="/history" element={<HistoryPage data={analyses.data} loading={analyses.isLoading} error={analyses.error} />} />
@@ -165,10 +167,20 @@ function OverviewPage({ data, loading, error }: { data?: Awaited<ReturnType<type
   const [classificationError, setClassificationError] = useState('');
   const [resolvedSubmission, setResolvedSubmission] = useState<ResolvedSubmission | null>(null);
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const repository = useMutation({
     mutationFn: (input: string) => api.githubRepository(input),
     onSuccess: data => setResolvedSubmission(current => current ? { ...current, resolution: { kind: 'repository', data } } : current),
     onError: (failure: Error) => setClassificationError(`Could not retrieve public repository metadata: ${failure.message}`),
+  });
+  const repositoryAnalysis = useMutation({
+    mutationFn: api.analyzeGitHubRepository,
+    onSuccess: report => {
+      queryClient.invalidateQueries({ queryKey: ['analyses'] });
+      queryClient.invalidateQueries({ queryKey: ['overview'] });
+      navigate(`/report/${report.id}`);
+    },
+    onError: (failure: Error) => setClassificationError(`Could not analyze public repository source: ${failure.message}`),
   });
   const problem = useMutation({
     mutationFn: (input: string) => api.resolveProblem(input),
@@ -218,7 +230,12 @@ function OverviewPage({ data, loading, error }: { data?: Awaited<ReturnType<type
         <button className="button primary" disabled={!submission.trim() || classify.isPending || resolving} onClick={() => classify.mutate(submission)}><Search size={16} />{classify.isPending ? 'Classifying…' : resolving ? 'Retrieving details…' : 'Analyze submission'}<ArrowUpRight size={15} /></button>
       </div>
       {classificationError && <ErrorNotice message={classificationError} />}
-      {resolvedSubmission && <SubmissionResultCard result={resolvedSubmission} resolving={resolving} />}
+      {resolvedSubmission && <SubmissionResultCard
+        result={resolvedSubmission}
+        resolving={resolving}
+        repositoryAnalysisPending={repositoryAnalysis.isPending}
+        onAnalyzeRepository={url => repositoryAnalysis.mutate(url)}
+      />}
     </div>
     {error && <ErrorNotice message={error.message} />}
     {loading ? <Loading /> : data && <><div className="metrics-grid">
@@ -238,7 +255,17 @@ function OverviewPage({ data, loading, error }: { data?: Awaited<ReturnType<type
   </section>;
 }
 
-function SubmissionResultCard({ result, resolving }: { result: ResolvedSubmission; resolving: boolean }) {
+function SubmissionResultCard({
+  result,
+  resolving,
+  repositoryAnalysisPending,
+  onAnalyzeRepository,
+}: {
+  result: ResolvedSubmission;
+  resolving: boolean;
+  repositoryAnalysisPending: boolean;
+  onAnalyzeRepository: (url: string) => void;
+}) {
   const { classification, resolution } = result;
   if (classification.needs_clarification) {
     return <div className="notice-box"><AlertTriangle size={17} /><span>We could not identify this input. Paste Python, JavaScript, or TypeScript source, a public GitHub repository URL, or a supported problem URL.</span></div>;
@@ -264,9 +291,11 @@ function SubmissionResultCard({ result, resolving }: { result: ResolvedSubmissio
       </div>
       <div className="submission-actions">
         {repository.html_url && <a className="text-link" href={repository.html_url} target="_blank" rel="noreferrer">View repository <ArrowUpRight size={14} /></a>}
-        <Link className="text-link" to="/analyze">Open source analyzer <ArrowUpRight size={14} /></Link>
+        <button className="button primary" disabled={!repository.html_url || repositoryAnalysisPending} onClick={() => repository.html_url && onAnalyzeRepository(repository.html_url)}>
+          <Search size={15} />{repositoryAnalysisPending ? 'Analyzing source…' : 'Analyze public source'}
+        </button>
       </div>
-      <p className="submission-note">This view retrieves public metadata only; it does not download repository files. Paste a supported source file into Code analysis for static checks.</p>
+      <p className="submission-note">Explicitly analyzes up to 12 supported Python/JavaScript/TypeScript files (100 KB total). Source is stored with your private report; code is not executed.</p>
     </section>;
   }
 
@@ -276,11 +305,15 @@ function SubmissionResultCard({ result, resolving }: { result: ResolvedSubmissio
       return <div className="notice-box"><AlertTriangle size={17} /><span>Problem details could not be loaded. You can still open Code analysis and paste supported solution source.</span></div>;
     }
     const problem = resolution.data;
+    const problemUrl = typeof classification.metadata.url === 'string' ? classification.metadata.url : undefined;
     if ('manual_input_required' in problem) {
       return <section className="submission-result panel" aria-live="polite">
         <h3>{problem.platform} problem link detected</h3>
-        <p>{problem.message} DevPilot does not fetch or reproduce problem statements, execute solutions, or judge algorithmic correctness.</p>
-        <Link className="button secondary" to="/analyze" state={{ code: '', fileName: 'solution.py', language: 'python' }}>Review my solution source</Link>
+        <p>{problem.message} DevPilot does not fetch problem statements, execute solutions, or judge correctness. For supported Python Two Sum solutions, it also compares a bounded complexity heuristic.</p>
+        <div className="submission-actions">
+          <Link className="button secondary" to="/analyze" state={{ code: '', fileName: 'solution.py', language: 'python', problemUrl }}>Review one solution</Link>
+          <Link className="button primary" to="/compare" state={{ problemUrl }}>Compare two solutions</Link>
+        </div>
       </section>;
     }
     return <section className="submission-result panel" aria-live="polite">
@@ -312,11 +345,12 @@ function AnalyzePage() {
   const client = useQueryClient();
   const navigate = useNavigate();
   const mutation = useMutation({
-    mutationFn: api.submit,
+    mutationFn: (source: { code: string; language: string; file_name: string; fail_on_severity: string }) =>
+      api.submit({ ...source, problem_url: routeState?.problemUrl }),
     onSuccess: result => { client.invalidateQueries({ queryKey: ['analyses'] }); client.invalidateQueries({ queryKey: ['overview'] }); navigate(`/report/${result.id}`); },
     onError: (failure: Error) => setError(failure.message),
   });
-  return <section className="page"><PageHeader kicker="STATIC ANALYSIS" title="Analyze source" description="Submit source text for syntax checks, AST analysis, and redacted secret-pattern scanning." />
+  return <section className="page"><PageHeader kicker="STATIC ANALYSIS" title="Analyze source" description={routeState?.problemUrl ? `Submit a solution for ${routeState.problemUrl}. Source is analyzed as text; no code is executed.` : 'Submit source text for syntax checks, AST analysis, and redacted secret-pattern scanning.'} />
     {error && <ErrorNotice message={error} />}
     <div className="editor-panel panel"><div className="editor-toolbar"><div className="editor-file"><span className="file-icon"><Code2 size={15} /></span><input aria-label="File name" value={filename} onChange={e => setFilename(e.target.value)} /><span className="editor-dot" /></div><div className="editor-options"><label>Language<select value={language} onChange={e => { setLanguage(e.target.value); setFilename(e.target.value === 'python' ? 'main.py' : e.target.value === 'typescript' ? 'main.ts' : 'main.js'); }}><option value="python">Python</option><option value="javascript">JavaScript</option><option value="typescript">TypeScript</option></select></label><label>Gate threshold<select aria-label="Gate threshold" value={gateThreshold} onChange={event => setGateThreshold(event.target.value)}><option value="critical">Critical+</option><option value="high">High+</option><option value="medium">Medium+</option><option value="low">Low+</option></select></label><span className="editor-limit">{new TextEncoder().encode(code).length.toLocaleString()} / 100,000 bytes</span></div></div>
       <Editor height="390px" language={language} theme="vs-dark" value={code} onChange={value => setCode(value ?? '')} options={{ minimap: { enabled: false }, fontSize: 13, padding: { top: 18 }, scrollBeyondLastLine: false, automaticLayout: true, tabSize: 4, wordWrap: 'on' }} />
@@ -324,6 +358,96 @@ function AnalyzePage() {
     </div>
     <div className="info-cards"><InfoCard icon={<Code2 />} title="Deterministic by default" text="Python AST rules detect syntax errors, unused imports, and bare exception handlers. JS/TS uses ESLint when installed, otherwise a bounded delimiter fallback." /><InfoCard icon={<LockKeyhole />} title="No code execution" text="Submitted source is parsed as text only. Analysis does not run submitted code or access local repositories." /><InfoCard icon={<ShieldCheck />} title="Redacted secrets" text="Recognized secret patterns are reported with matched values redacted in evidence." /></div>
   </section>;
+}
+
+function CompareSolutionsPage() {
+  const location = useLocation();
+  const routeState = location.state as AnalyzerRouteState | null;
+  const [problemUrl, setProblemUrl] = useState(routeState?.problemUrl ?? '');
+  const [firstCode, setFirstCode] = useState('');
+  const [secondCode, setSecondCode] = useState('');
+  const [reports, setReports] = useState<Analysis[]>([]);
+  const [error, setError] = useState('');
+  const client = useQueryClient();
+  const mutation = useMutation({
+    mutationFn: async () => {
+      const first = await api.submit({
+        code: firstCode,
+        language: 'python',
+        file_name: 'solution-a.py',
+        fail_on_severity: 'high',
+        problem_url: problemUrl,
+      });
+      setReports([first]);
+      const second = await api.submit({
+        code: secondCode,
+        language: 'python',
+        file_name: 'solution-b.py',
+        fail_on_severity: 'high',
+        problem_url: problemUrl,
+      });
+      return [first, second];
+    },
+    onSuccess: result => {
+      setReports(result);
+      setError('');
+      client.invalidateQueries({ queryKey: ['analyses'] });
+      client.invalidateQueries({ queryKey: ['overview'] });
+    },
+    onError: (failure: Error) => setError(failure.message),
+  });
+  const slower = reports.find(report => report.summary.algorithm_review?.time_complexity === 'O(n^2)');
+  const faster = reports.find(report => report.summary.algorithm_review?.time_complexity === 'O(n) expected');
+
+  return <section className="page">
+    <PageHeader kicker="SOLUTION REVIEW" title="Compare two solutions" description="Generate two private static-analysis reports for the same LeetCode problem, then compare their recognized strategy and complexity." />
+    {error && <ErrorNotice message={error} />}
+    <div className="panel dependency-form">
+      <label>LeetCode problem URL<input aria-label="LeetCode problem URL" value={problemUrl} onChange={event => setProblemUrl(event.target.value)} placeholder="https://leetcode.com/problems/two-sum/" /></label>
+      <div className="comparison-grid">
+        <label>Solution A<textarea className="diff-editor" aria-label="Solution A" spellCheck={false} value={firstCode} onChange={event => setFirstCode(event.target.value)} placeholder="Paste the first Python solution" /></label>
+        <label>Solution B<textarea className="diff-editor" aria-label="Solution B" spellCheck={false} value={secondCode} onChange={event => setSecondCode(event.target.value)} placeholder="Paste the second Python solution" /></label>
+      </div>
+      <div className="editor-footer">
+        <span>Python only · static analysis, no execution or LeetCode judging.</span>
+        <button className="button primary" disabled={!problemUrl.trim() || !firstCode.trim() || !secondCode.trim() || mutation.isPending} onClick={() => { setError(''); setReports([]); mutation.mutate(); }}>
+          <GitPullRequest size={16} />{mutation.isPending ? 'Generating reports…' : 'Analyze and compare'}
+        </button>
+      </div>
+    </div>
+    {reports.length > 0 && <section className="comparison-results">
+      <div className="comparison-grid">
+        {reports.map((report, index) => <AlgorithmReportCard key={report.id} report={report} label={`Solution ${index === 0 ? 'A' : 'B'}`} />)}
+      </div>
+      {reports.length === 2 && <div className="notice-box">
+        <ShieldCheck size={17} />
+        <span>{slower && faster
+          ? 'For large inputs, the recognized O(n) expected hash-map solution is more suitable; the O(n²) pairwise solution uses less auxiliary memory and can be easier to explain for tiny inputs.'
+          : 'The reports do not contain two confidently comparable complexity profiles. Compare findings and inspect both reports; no correctness claim is made.'}
+          {' '}These are heuristic estimates, not execution measurements or proof of LeetCode acceptance.
+        </span>
+      </div>}
+    </section>}
+    <div className="notice-line"><LockKeyhole size={15} />Reports are retained in your account history. Two Sum guidance is deterministic and does not send source to an AI provider.</div>
+  </section>;
+}
+
+function AlgorithmReportCard({ report, label }: { report: Analysis; label: string }) {
+  const review = report.summary.algorithm_review;
+  return <article className="panel algorithm-report-card">
+    <div className="panel-heading"><div><p className="eyebrow">{label}</p><h2>{review?.strategy ?? report.source_name}</h2></div><span className="count-pill">{report.findings.length} findings</span></div>
+    {review?.status === 'analyzed' ? <>
+      <div className="submission-metadata">
+        <div><small>Estimated time</small><b>{review.time_complexity}</b></div>
+        <div><small>Auxiliary space</small><b>{review.space_complexity}</b></div>
+        <div><small>Confidence</small><b>{review.confidence}</b></div>
+      </div>
+      <p>{review.assessment}</p>
+      {review.recommendation && <div className="remediation"><Sparkles size={14} /><span><b>Optimization guidance</b> {review.recommendation}</span></div>}
+      {review.recommended_code && <details><summary>View suggested alternative</summary><pre className="patch-diff">{review.recommended_code}</pre></details>}
+    </> : <p>{review?.message ?? 'No algorithm profile was produced for this report.'}</p>}
+    <Link className="text-link" to={`/report/${report.id}`}>Open full report <ArrowUpRight size={14} /></Link>
+  </article>;
 }
 
 function DiffPage() {
@@ -421,24 +545,40 @@ function ReportPage() {
   if (query.isLoading) return <section className="page"><Loading /></section>;
   if (query.error) return <section className="page"><ErrorNotice message={query.error.message} /></section>;
   const report = query.data!;
+  const algorithmReview = report.summary.algorithm_review;
+  const repositorySummary = report.summary.repository;
   const findings = report.findings.filter(item => severity === 'all' || item.severity === severity);
-  return <section className="page"><PageHeader kicker={report.mode === 'diff' ? 'DIFF REVIEW REPORT' : 'ANALYSIS REPORT'} title={report.source_name} description={`${report.language} · submitted ${prettyDate(report.created_at)}`} action={<div className="action-group"><button className="button secondary" title={health.data?.llm_configured ? 'Source will be sent to the configured provider after secret-pattern redaction.' : 'Configure an OpenAI-compatible provider in the backend.'} disabled={!health.data?.llm_configured || aiMutation.isPending || report.status !== 'completed'} onClick={() => { setAiError(''); setAiMessage(''); aiMutation.mutate(); }}><Sparkles size={15} />{aiMutation.isPending ? 'Reviewing…' : 'Send source to AI review'}</button><Link className="button secondary" to="/history"><History size={16} />All reports</Link></div>} />
+  return <section className="page"><PageHeader kicker={report.mode === 'repository' ? 'REPOSITORY SOURCE REPORT' : report.mode === 'diff' ? 'DIFF REVIEW REPORT' : 'ANALYSIS REPORT'} title={report.source_name} description={`${report.language} · submitted ${prettyDate(report.created_at)}`} action={<div className="action-group"><button className="button secondary" title={report.mode === 'repository' ? 'AI review is not available for multi-file repository reports.' : health.data?.llm_configured ? 'Source will be sent to the configured provider after secret-pattern redaction.' : 'Configure an OpenAI-compatible provider in the backend.'} disabled={report.mode === 'repository' || !health.data?.llm_configured || aiMutation.isPending || report.status !== 'completed'} onClick={() => { setAiError(''); setAiMessage(''); aiMutation.mutate(); }}><Sparkles size={15} />{aiMutation.isPending ? 'Reviewing…' : 'Send source to AI review'}</button><Link className="button secondary" to="/history"><History size={16} />All reports</Link></div>} />
     {(report.status === 'queued' || report.status === 'running') && <div className="working-banner"><span className="spinner" />Analysis {report.status}… this report will refresh automatically.</div>}
     {report.status === 'failed' && <ErrorNotice message={report.error_message ?? 'Analysis failed.'} />}
     {report.status === 'completed' && <>
       {aiError && <ErrorNotice message={aiError} />}
       {aiMessage && <div className="notice-line"><Sparkles size={15} />{aiMessage} AI suggestions are advisory, not verified fixes.</div>}
+      {algorithmReview && <AlgorithmReviewPanel review={algorithmReview} />}
+      {repositorySummary && <section className="panel algorithm-report-card"><div className="panel-heading"><div><p className="eyebrow">PUBLIC REPOSITORY</p><h2>Scan coverage</h2></div><a className="text-link" href={repositorySummary.url} target="_blank" rel="noreferrer">Open source <ArrowUpRight size={14} /></a></div><div className="submission-metadata"><div><small>Default branch</small><b>{repositorySummary.default_branch}</b></div><div><small>Files analyzed</small><b>{repositorySummary.files_analyzed} / {repositorySummary.files_available}</b></div></div>{repositorySummary.truncated && <div className="notice-box"><AlertTriangle size={16} /><span>Scan is bounded to 12 supported source files and 100 KB. Some files were omitted; findings do not represent the entire repository.</span></div>}<p>{repositorySummary.analyzer_note} Source is not executed and no files are changed.</p></section>}
       <div className="report-summary"><div className="summary-card"><span className={`gate-icon ${report.quality_gate.passed ? 'passed' : 'failed'}`}>{report.quality_gate.passed ? <Check size={19} /> : <X size={19} />}</span><div><small>QUALITY GATE · {report.quality_gate.threshold ?? 'high'}+ threshold</small><b>{report.quality_gate.passed ? 'Checks passed' : 'Action required'}</b><p>{report.quality_gate.reasons?.length ? report.quality_gate.reasons.join(' · ') : 'No configured blocking findings detected.'}</p></div></div>
         <div className="summary-stats"><Metric icon={<AlertTriangle />} label="Total findings" value={report.findings.length} detail="Deduplicated by rule and location" /><Metric icon={<ShieldCheck />} label="Syntax check" value={report.summary.syntax_valid === true ? 'Valid' : 'Invalid'} detail="Heuristic / parser validation" /></div></div>
       <div className="notice-line"><ShieldCheck size={15} />{report.quality_gate.note ?? 'Static analysis does not establish that code is defect-free.'} Analyzers: {String((report.summary.analyzers as string[] | undefined)?.join(', ') ?? 'Not reported')}.</div>
       <div className="panel findings-panel"><div className="panel-heading"><div><h2>Findings <span className="count-pill">{report.findings.length}</span></h2><p>Evidence and source coordinates from deterministic analysis</p></div><label className="filter-select">Severity<select value={severity} onChange={event => setSeverity(event.target.value)}><option value="all">All severities</option>{severityOrder.map(item => <option key={item}>{item}</option>)}</select></label></div>
-        {findings.length ? <div className="findings-list">{findings.map(item => <FindingCard key={item.id} analysisId={report.id} finding={item} existingSuggestion={report.patch_suggestions.find(patch => patch.finding_id === item.id) ?? null} />)}</div> : <EmptyState icon={<ShieldCheck />} title="No findings in this filter" description="No report findings matched this severity." />}
+        {findings.length ? <div className="findings-list">{findings.map(item => <FindingCard key={item.id} analysisId={report.id} finding={item} existingSuggestion={report.patch_suggestions.find(patch => patch.finding_id === item.id) ?? null} allowPatch={report.mode !== 'repository'} />)}</div> : <EmptyState icon={<ShieldCheck />} title={report.mode === 'repository' && severity === 'all' ? 'No findings in scanned files' : 'No findings in this filter'} description={report.mode === 'repository' && severity === 'all' ? 'No changes are recommended based on this bounded static scan. It does not prove the repository is defect-free.' : 'No report findings matched this severity.'} />}
       </div>
     </>}
   </section>;
 }
 
-function FindingCard({ analysisId, finding, existingSuggestion }: { analysisId: string; finding: Finding; existingSuggestion: PatchSuggestion | null }) {
+function AlgorithmReviewPanel({ review }: { review: AlgorithmReview }) {
+  return <section className="panel algorithm-report-card"><div className="panel-heading"><div><p className="eyebrow">PROBLEM-SPECIFIC STATIC HEURISTIC</p><h2>{review.strategy ?? `LeetCode ${review.problem_slug ?? 'solution'}`}</h2></div>{review.confidence && <span className="outline-tag">{review.confidence} confidence</span>}</div>
+    {review.status === 'analyzed' ? <>
+      <div className="submission-metadata"><div><small>Estimated time</small><b>{review.time_complexity}</b></div><div><small>Auxiliary space</small><b>{review.space_complexity}</b></div></div>
+      <p>{review.assessment}</p>
+      {review.recommendation && <div className="remediation"><Sparkles size={14} /><span><b>Optimization guidance</b> {review.recommendation}</span></div>}
+      {review.recommended_code && <details><summary>View suggested alternative</summary><pre className="patch-diff">{review.recommended_code}</pre></details>}
+    </> : <p>{review.message}</p>}
+    <p className="submission-note">This heuristic does not run code, prove correctness, or establish that a submission passes the platform tests.</p>
+  </section>;
+}
+
+function FindingCard({ analysisId, finding, existingSuggestion, allowPatch }: { analysisId: string; finding: Finding; existingSuggestion: PatchSuggestion | null; allowPatch: boolean }) {
   const [suggestion, setSuggestion] = useState<PatchSuggestion | null>(existingSuggestion);
   const [error, setError] = useState('');
   const create = useMutation({ mutationFn: () => api.suggestPatch(analysisId, finding.id), onSuccess: setSuggestion, onError: failure => setError(failure.message) });
@@ -448,7 +588,7 @@ function FindingCard({ analysisId, finding, existingSuggestion }: { analysisId: 
     onError: failure => setError(failure.message),
   });
   return <article className="finding-row"><div className={`severity-marker ${finding.severity}`} /><div className="finding-body"><div className="finding-title"><span className={`severity-tag ${finding.severity}`}>{finding.severity}</span><b>{finding.title}</b><code>{finding.rule_id}</code></div><p>{finding.description}</p>{finding.evidence && <pre className="evidence">{finding.evidence}</pre>}{finding.remediation && <div className="remediation"><Sparkles size={14} /><span><b>Suggested remediation</b> {finding.remediation}</span></div>}<div className="finding-meta"><span><FileCode2 size={13} />{finding.file_path ?? 'source'}</span>{finding.line && <span>Line {finding.line}{finding.column ? `:${finding.column}` : ''}</span>}<span>{finding.analyzer} · {finding.origin}</span></div>
-    {finding.rule_id === 'python.unused-import' && <div className="patch-tools">{!suggestion && <button className="text-link" disabled={create.isPending} onClick={() => { setError(''); create.mutate(); }}><Code2 size={13} />{create.isPending ? 'Preparing safe preview…' : 'Preview safe patch'}</button>}
+    {allowPatch && finding.rule_id === 'python.unused-import' && <div className="patch-tools">{!suggestion && <button className="text-link" disabled={create.isPending} onClick={() => { setError(''); create.mutate(); }}><Code2 size={13} />{create.isPending ? 'Preparing safe preview…' : 'Preview safe patch'}</button>}
       {error && <p className="patch-error" role="alert">{error}</p>}
       {suggestion && <div className="patch-preview"><div className="patch-heading"><b>Proposed change · source not modified</b><span className={`status-badge ${suggestion.status}`}>{suggestion.status}</span></div><p>{suggestion.explanation}</p><pre className="patch-diff">{suggestion.patch}</pre>{suggestion.status === 'pending' && <div className="patch-decisions"><button className="button secondary" disabled={decide.isPending} onClick={() => decide.mutate('rejected')}><X size={14} />Reject</button><button className="button primary" disabled={decide.isPending} onClick={() => decide.mutate('accepted')}><Check size={14} />Mark accepted</button></div>}{suggestion.status !== 'pending' && <small>Decision recorded. The patch was not applied to a repository.</small>}</div>}</div>}
   </div></article>;

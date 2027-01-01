@@ -111,10 +111,13 @@ export const api = {
   githubRepository: (input: string) => request<GitHubRepositoryMetadata>('/api/github/repository', {
     method: 'POST', body: JSON.stringify({ input }),
   }),
+  analyzeGitHubRepository: (input: string) => request<Analysis>('/api/github/repository/analyze', {
+    method: 'POST', body: JSON.stringify({ input }),
+  }),
   overview: () => request<Overview>('/api/analytics/overview'),
   analyses: () => request<Analysis[]>('/api/analyses?limit=50'),
   analysis: (id: string) => request<Analysis>(`/api/analyses/${id}`),
-  submit: (input: { code: string; language: string; file_name: string; fail_on_severity: string }) =>
+  submit: (input: { code: string; language: string; file_name: string; fail_on_severity: string; problem_url?: string }) =>
     request<Analysis>('/api/analyses', { method: 'POST', body: JSON.stringify(input) }),
   diff: (diff: string, failOnSeverity: string) => request<Analysis>(
     '/api/diffs', { method: 'POST', body: JSON.stringify({ diff, fail_on_severity: failOnSeverity }) },

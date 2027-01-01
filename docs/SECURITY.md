@@ -8,6 +8,7 @@
 - Request schemas restrict language, source size, password length, filename traversal and diff paths.
 - An ASGI middleware rejects HTTP request bodies larger than 4,000,000 bytes, including chunked bodies, before route parsing.
 - Static analysis parses source text only. It does not execute input. ESLint uses a fixed trusted executable path, argument arrays, stdin, no shell and a timeout.
+- Public repository analysis contacts only fixed GitHub hosts. Normal scans use the API for metadata/tree and raw-file downloads; when API quota is exhausted, a public page and compressed archive capped at 10 MB are used. Archives are parsed in memory, not extracted, and selected source remains limited to 12 files/100 KB. Repository code and lint configuration are never executed.
 - Secret-pattern findings replace matched evidence with `[REDACTED]`; AI transmission also redacts the configured recognized patterns.
 - AI keys stay server-side; structured output is size/schema/evidence checked; provider failures do not return success-shaped fallbacks.
 - Patch workflow only previews a narrowly validated transformation. No source file is written.

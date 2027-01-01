@@ -7,7 +7,7 @@ DevPilot is a modular monolith: a React/TypeScript single-page application, a sy
 ```text
 Browser (React + Query + Monaco)
     | same-origin Vite proxy in development
-FastAPI: auth / analysis / diff / dependencies / reports / quality gates / AI / patch review
+FastAPI: auth / source / diff / bounded public-repository scan / dependencies / reports / quality gates / AI / patch review
     | SQLAlchemy session transactions
 SQLite (local) or PostgreSQL (Compose)
     | bounded trusted subprocess, no shell
@@ -23,6 +23,8 @@ ESLint CLI (only when installed) + built-in Python AST and secret-pattern analyz
 5. Reports and analytics always filter by the owning user.
 
 Python parsing uses `ast.parse`. JavaScript/TypeScript invokes a fixed local ESLint CLI using an argument list, stdin, a 10-second timeout and no shell when available. Without that tool, a conservative delimiter validator is explicitly reported. Secret scans are heuristics and can have false positives/negatives.
+
+Public GitHub scans use the fixed GitHub API for repository metadata and a recursive tree, then fetch selected files from `raw.githubusercontent.com`. If the unauthenticated API quota is exhausted, the scanner reads the public repository page and a compressed archive capped at 10 MB; archive contents are parsed in memory, never extracted. All scan paths remain bounded to 12 source files and 100 KB total. Python files use the AST analyzer; JavaScript/TypeScript uses the delimiter validator so repository ESLint configuration is not executed. The report lists files analyzed and whether the file/byte limits truncated coverage. Python Two Sum reports may include a problem-specific complexity heuristic and a hash-map alternative; this is not a judge or proof of correctness.
 
 ## Persistence
 

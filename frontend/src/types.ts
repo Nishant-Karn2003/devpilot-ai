@@ -1,4 +1,26 @@
 export type Severity = 'critical' | 'high' | 'medium' | 'low' | 'info';
+export type AlgorithmReview = {
+  status: 'analyzed' | 'unsupported' | 'unavailable' | 'unclassified';
+  problem_slug: string | null;
+  strategy?: string;
+  time_complexity?: string;
+  space_complexity?: string;
+  confidence?: string;
+  assessment?: string;
+  recommendation?: string;
+  recommended_time_complexity?: string;
+  recommended_space_complexity?: string;
+  recommended_code?: string | null;
+  message?: string;
+};
+export type RepositoryReportSummary = {
+  url: string;
+  default_branch: string;
+  files_analyzed: number;
+  files_available: number;
+  truncated: boolean;
+  analyzer_note: string;
+};
 export type Finding = {
   id: string;
   file_path: string | null;
@@ -23,7 +45,11 @@ export type Analysis = {
   source_name: string;
   mode: string;
   gate_threshold: string;
-  summary: Record<string, unknown>;
+  summary: Record<string, unknown> & {
+    algorithm_review?: AlgorithmReview;
+    problem_url?: string;
+    repository?: RepositoryReportSummary;
+  };
   quality_gate: { passed?: boolean; threshold?: string; reasons?: string[]; note?: string };
   error_message: string | null;
   created_at: string;
