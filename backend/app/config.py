@@ -19,6 +19,16 @@ class Settings(BaseSettings):
     llm_base_url: str | None = None
     llm_api_key: str | None = None
     llm_model: str | None = None
+    email_provider: Literal["resend", "smtp", "mailjet"] = "smtp"
+    email_from: str = "DevPilot AI <noreply@localhost>"
+    sender_name: str = "DevPilot AI"
+    resend_api_key: str | None = None
+    mailjet_api_key: str | None = None
+    mailjet_secret_key: str | None = None
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_user: str | None = None
+    smtp_password: str | None = None
 
     @model_validator(mode="after")
     def validate_production_secret(self) -> Self:

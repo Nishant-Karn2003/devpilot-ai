@@ -39,6 +39,18 @@ docker compose up --build
 
 The web interface is at <http://127.0.0.1:5173>; the API is bound to loopback at port 8000. PostgreSQL has no published host port. Container startup applies Alembic migrations before starting the API. `docker compose down` stops services while retaining the named database volume. Do not use `down -v` unless you intentionally want to destroy that development database.
 
+## Public deployment
+
+The React frontend is deployed to GitHub Pages at
+<https://nishant-karn2003.github.io/devpilot-ai/> by `.github/workflows/deploy-pages.yml`.
+GitHub Pages only hosts static files; the frontend calls the FastAPI API on Vercel. Configure the Vercel
+production environment variable `DEVPILOT_FRONTEND_ORIGIN` as `https://nishant-karn2003.github.io` for
+browser CORS. The Windows installer is served from Vercel and excluded from the Pages artifact because it
+exceeds GitHub Pages' per-file limit.
+
+The current Vercel API uses ephemeral SQLite storage and is not suitable for durable public accounts or
+reports. Configure a persistent PostgreSQL database before relying on public user data.
+
 ## What is implemented
 
 - Password-hashed registration/login, short-lived JWT bearer tokens, a production-mode signing-key guard, account ownership checks, audit events, and per-user analysis history.
@@ -52,6 +64,9 @@ The web interface is at <http://127.0.0.1:5173>; the API is bound to loopback at
 - Per-analysis severity threshold and syntax quality-gate results.
 - Persisted Python requirements/npm package inventories, lockfile-resolved versions, and OSV vulnerability records for exact versions when the public OSV API is reachable.
 - PostgreSQL and SQLite database support through SQLAlchemy and Alembic.
+- Email OTP registration and login challenges with five-minute expiry, one-time use, resend cooldown, attempt limits, hashed OTP storage, and password-reset OTPs.
+- Universal submission classification for GitHub, supported competitive-programming URL hosts, source code, and ambiguous questions.
+- Live public GitHub repository metadata retrieval and official Codeforces problem metadata retrieval; unsupported platforms have explicit manual-input fallbacks.
 
 ## Deliberate limitations
 

@@ -8,6 +8,53 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 class Credentials(BaseModel):
     email: EmailStr
     password: str = Field(min_length=12, max_length=128)
+    full_name: str = Field(default="Developer", min_length=1, max_length=200)
+    confirm_password: str | None = Field(default=None, min_length=12, max_length=128)
+    accept_terms: bool = True
+
+
+class RegistrationRequest(BaseModel):
+    full_name: str = Field(min_length=2, max_length=200)
+    email: EmailStr
+    password: str = Field(min_length=12, max_length=128)
+    confirm_password: str = Field(min_length=12, max_length=128)
+    accept_terms: bool
+
+    @field_validator("confirm_password")
+    @classmethod
+    def passwords_match(cls, value: str, info) -> str:
+        if "password" in info.data and value != info.data["password"]:
+            raise ValueError("Passwords do not match")
+        return value
+
+    @field_validator("accept_terms")
+    @classmethod
+    def terms_required(cls, value: bool) -> bool:
+        if not value:
+            raise ValueError("Terms and conditions must be accepted")
+        return value
+
+
+class OTPChallengeResponse(BaseModel):
+    challenge_id: str
+    expires_in_seconds: int
+    resend_after_seconds: int
+    delivery_status: Literal["sent", "failed"]
+
+
+class OTPVerificationRequest(BaseModel):
+    challenge_id: str = Field(min_length=36, max_length=36)
+    otp: str = Field(pattern=r"^\d{6}$")
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+
+class ResetPasswordRequest(BaseModel):
+    challenge_id: str = Field(min_length=36, max_length=36)
+    otp: str = Field(pattern=r"^\d{6}$")
+    password: str = Field(min_length=12, max_length=128)
 
 
 class UserResponse(BaseModel):
@@ -122,6 +169,18 @@ class AIReviewItem(BaseModel):
 
 class AIReviewResponse(BaseModel):
     findings: list[AIReviewItem] = Field(max_length=20)
+
+
+class ClassificationRequest(BaseModel):
+    input: str = Field(min_length=1, max_length=100_000)
+
+
+class ClassificationResponse(BaseModel):
+    category: str
+    engine: str
+    confidence: float
+    metadata: dict
+    needs_clarification: bool
 
 
 class DependencyScanRequest(BaseModel):

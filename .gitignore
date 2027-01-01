@@ -24,6 +24,8 @@ node_modules/
 dist/
 build/
 coverage/
+frontend/public/downloads/win-unpacked/
+frontend/public/downloads/*
 .vite/
 test-results/
 playwright-report/
@@ -47,3 +49,5 @@ playwright-report/
 .idea/
 .DS_Store
 Thumbs.db
+.vercel
+.env*

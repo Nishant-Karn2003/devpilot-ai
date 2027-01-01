@@ -1,0 +1,17 @@
+{
+  "name": "DevPilot AI",
+  "short_name": "DevPilot",
+  "description": "AI-powered engineering intelligence workspace",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#0b1020",
+  "theme_color": "#111827",
+  "icons": [
+    {
+      "src": "./devpilot-logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

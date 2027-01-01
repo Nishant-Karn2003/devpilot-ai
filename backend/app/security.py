@@ -1,3 +1,5 @@
+import hashlib
+import secrets
 from datetime import UTC, datetime, timedelta
 
 import jwt
@@ -13,6 +15,14 @@ from app.models import User
 
 password_hash = PasswordHash.recommended()
 bearer = HTTPBearer(auto_error=False)
+
+
+def generate_otp() -> str:
+    return f"{secrets.randbelow(1_000_000):06d}"
+
+
+def hash_otp(otp: str, salt: str) -> str:
+    return hashlib.pbkdf2_hmac("sha256", otp.encode("ascii"), salt.encode("ascii"), 120_000).hex()
 
 
 def hash_password(password: str) -> str:

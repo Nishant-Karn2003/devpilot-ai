@@ -1,0 +1,37 @@
+{
+  "name": "devpilot-ai-desktop",
+  "version": "1.0.0",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win nsis",
+    "dist:mac": "electron-builder --mac dmg",
+    "dist:linux": "electron-builder --linux AppImage"
+  },
+  "devDependencies": {
+    "electron": "^39.2.7",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "ai.devpilot.desktop",
+    "productName": "DevPilot AI",
+    "artifactName": "DevPilot-AI-${version}-${os}-${arch}.${ext}",
+    "directories": {
+      "output": "../frontend/public/downloads"
+    },
+    "files": [
+      "main.js",
+      "../frontend/public/devpilot-logo.svg"
+    ],
+    "win": {
+      "target": ["nsis"],
+      "icon": "../frontend/public/devpilot-logo.svg"
+    },
+    "mac": {
+      "target": ["dmg"],
+      "icon": "../frontend/public/devpilot-logo.svg",
+      "category": "public.app-category.developer-tools"
+    }
+  }
+}

@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import Editor from '@monaco-editor/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Activity, AlertTriangle, ArrowUpRight, Check, ChevronDown, Code2, FileCode2, GitPullRequest, History, LayoutDashboard, LockKeyhole, LogOut, Package, Plus, Search, Settings2, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { Activity, AlertTriangle, ArrowUpRight, Check, ChevronDown, Code2, Download, FileCode2, GitPullRequest, History, LayoutDashboard, LockKeyhole, LogOut, Package, Plus, Search, Settings2, ShieldCheck, Smartphone, Sparkles, X } from 'lucide-react';
 import { Link, NavLink, Route, Routes, useNavigate, useParams } from 'react-router-dom';
-import { api, authenticate, getToken, saveToken } from './api';
+import { api, getToken, loginAccount, registerAccount, resendOTP, saveToken, verifyOTP } from './api';
 import type { Analysis, Finding, PatchSuggestion, Severity } from './types';
 
 const severityOrder: Severity[] = ['critical', 'high', 'medium', 'low', 'info'];
@@ -28,23 +28,63 @@ function App() {
 function AuthScreen({ onSignedIn }: { onSignedIn: () => void }) {
   const [registering, setRegistering] = useState(false);
   const [error, setError] = useState('');
+  const [challenge, setChallenge] = useState<{ challenge_id: string; expires_in_seconds: number } | null>(null);
+  const [otp, setOtp] = useState('');
   const mutation = useMutation({
-    mutationFn: (data: { email: string; password: string }) => authenticate(registering ? 'register' : 'login', data),
+    mutationFn: (data: { full_name?: string; email: string; password: string; confirm_password?: string }) =>
+      registering
+        ? registerAccount({
+            full_name: data.full_name || '',
+            email: data.email,
+            password: data.password,
+            confirm_password: data.confirm_password || '',
+            accept_terms: true,
+          })
+        : loginAccount({ email: data.email, password: data.password }),
+    onSuccess: setChallenge,
+    onError: (failure: Error) => setError(failure.message),
+  });
+  const verify = useMutation({
+    mutationFn: () => verifyOTP(challenge!.challenge_id, otp),
     onSuccess: onSignedIn,
+    onError: (failure: Error) => setError(failure.message),
+  });
+  const resend = useMutation({
+    mutationFn: () => resendOTP(challenge!.challenge_id),
+    onSuccess: setChallenge,
     onError: (failure: Error) => setError(failure.message),
   });
   return <main className="auth-shell">
     <section className="auth-card">
-      <div className="brand brand-large"><span className="brand-mark"><Sparkles size={19} /></span><span>DevPilot <b>AI</b></span></div>
-      <p className="eyebrow">ENGINEERING INTELLIGENCE</p><h1>{registering ? 'Create your workspace' : 'Welcome back'}</h1>
-      <p className="muted">Review code quality with transparent, evidence-based analysis.</p>
-      <form onSubmit={event => { event.preventDefault(); const form = new FormData(event.currentTarget); mutation.mutate({ email: String(form.get('email')), password: String(form.get('password')) }); }}>
+      <div className="brand brand-large"><img className="brand-logo" src={`${import.meta.env.BASE_URL}devpilot-logo.svg`} alt="DevPilot AI" /><span>DevPilot <b>AI</b></span></div>
+      <p className="eyebrow">ENGINEERING INTELLIGENCE</p><h1>{challenge ? 'Verify your email' : registering ? 'Create your workspace' : 'Welcome back'}</h1>
+      <p className="muted">{challenge ? 'Enter the six-digit code delivered to your email.' : 'Review code quality with transparent, evidence-based analysis.'}</p>
+      {challenge ? <>
+        <form onSubmit={event => { event.preventDefault(); verify.mutate(); }}>
+          <label>Verification code<input required inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={otp} onChange={event => setOtp(event.target.value.replace(/\D/g, '').slice(0, 6))} autoComplete="one-time-code" placeholder="000000" /></label>
+          {error && <p className="error-banner" role="alert">{error}</p>}
+          <button className="button primary full" disabled={verify.isPending || otp.length !== 6}>{verify.isPending ? 'Verifying…' : 'Verify and continue'}<ArrowUpRight size={16} /></button>
+        </form>
+        <p className="auth-switch"><button disabled={resend.isPending} onClick={() => { setError(''); resend.mutate(); }}>{resend.isPending ? 'Resending…' : 'Resend code'}</button></p>
+      </> : <form onSubmit={event => {
+        event.preventDefault();
+        const form = new FormData(event.currentTarget);
+        mutation.mutate({
+          full_name: registering ? String(form.get('full_name')) : undefined,
+          email: String(form.get('email')),
+          password: String(form.get('password')),
+          confirm_password: registering ? String(form.get('confirm_password')) : undefined,
+        });
+      }}>
+        {registering && <label>Full name<input required minLength={2} name="full_name" autoComplete="name" placeholder="Your name" /></label>}
         <label>Email address<input required type="email" name="email" autoComplete="email" placeholder="you@company.com" /></label>
         <label>Password<input required minLength={12} type="password" name="password" autoComplete={registering ? 'new-password' : 'current-password'} placeholder="At least 12 characters" /></label>
+        {registering && <label>Confirm password<input required minLength={12} type="password" name="confirm_password" autoComplete="new-password" placeholder="Repeat password" /></label>}
+        {registering && <label className="terms-row"><input required type="checkbox" name="terms" /> <span>I accept the Terms and Conditions.</span></label>}
         {error && <p className="error-banner" role="alert">{error}</p>}
-        <button className="button primary full" disabled={mutation.isPending}>{mutation.isPending ? 'Connecting…' : registering ? 'Create account' : 'Sign in'}<ArrowUpRight size={16} /></button>
-      </form>
-      <p className="auth-switch">{registering ? 'Already have an account?' : 'New to DevPilot?'} <button onClick={() => { setError(''); setRegistering(!registering); }}>{registering ? 'Sign in' : 'Create account'}</button></p>
+        <button className="button primary full" disabled={mutation.isPending}>{mutation.isPending ? 'Sending code…' : registering ? 'Create account' : 'Sign in'}<ArrowUpRight size={16} /></button>
+      </form>}
+      {!challenge && <p className="auth-switch">{registering ? 'Already have an account?' : 'New to DevPilot?'} <button onClick={() => { setError(''); setRegistering(!registering); }}>{registering ? 'Sign in' : 'Create account'}</button></p>}
       <div className="auth-foot"><LockKeyhole size={14} /> Passwords are hashed; reports are private to your account.</div>
     </section>
   </main>;
@@ -60,11 +100,12 @@ function Workspace({ onLogout }: { onLogout: () => void }) {
     { to: '/diff', label: 'Diff review', icon: GitPullRequest },
     { to: '/dependencies', label: 'Dependencies', icon: Package },
     { to: '/history', label: 'Analysis history', icon: History },
+    { to: '/downloads', label: 'Downloads', icon: Download },
     { to: '/settings', label: 'Settings', icon: Settings2 },
   ];
   return <div className="app-shell">
     <aside className="sidebar">
-      <Link to="/" className="brand"><span className="brand-mark"><Sparkles size={17} /></span><span>DevPilot <b>AI</b></span></Link>
+      <Link to="/" className="brand"><img className="brand-logo" src={`${import.meta.env.BASE_URL}devpilot-logo.svg`} alt="" /><span>DevPilot <b>AI</b></span></Link>
       <div className="workspace-select"><span className="workspace-icon">D</span><span><b>Personal workspace</b><small>Local account</small></span><ChevronDown size={15} /></div>
       <p className="nav-label">WORKSPACE</p>
       <nav>{links.map(({ to, label, icon: Icon, end }) => <NavLink key={to} to={to} end={end} className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}><Icon size={17} />{label}</NavLink>)}</nav>
@@ -75,13 +116,14 @@ function Workspace({ onLogout }: { onLogout: () => void }) {
       </div>
     </aside>
     <main className="main-area">
-      <header className="topbar"><div className="breadcrumb">Workspace <span>/</span> <b><Routes><Route path="/analyze" element="Code analysis" /><Route path="/diff" element="Diff review" /><Route path="/dependencies" element="Dependencies" /><Route path="/history" element="Analysis history" /><Route path="/settings" element="Settings" /><Route path="/report/:id" element="Review report" /><Route path="*" element="Overview" /></Routes></b></div><div className="top-actions"><span className="api-status"><span className={`pulse ${health.data ? 'ok' : ''}`} />{health.isError ? 'API offline' : 'API connected'}</span><span className="avatar small">DP</span></div></header>
+      <header className="topbar"><div className="breadcrumb">Workspace <span>/</span> <b><Routes><Route path="/analyze" element="Code analysis" /><Route path="/diff" element="Diff review" /><Route path="/dependencies" element="Dependencies" /><Route path="/history" element="Analysis history" /><Route path="/downloads" element="Downloads" /><Route path="/settings" element="Settings" /><Route path="/report/:id" element="Review report" /><Route path="*" element="Overview" /></Routes></b></div><div className="top-actions"><span className="api-status"><span className={`pulse ${health.data ? 'ok' : ''}`} />{health.isError ? 'API offline' : 'API connected'}</span><span className="avatar small">DP</span></div></header>
       <Routes>
         <Route path="/" element={<OverviewPage data={overview.data} loading={overview.isLoading} error={overview.error} />} />
         <Route path="/analyze" element={<AnalyzePage />} />
         <Route path="/diff" element={<DiffPage />} />
         <Route path="/dependencies" element={<DependenciesPage />} />
         <Route path="/history" element={<HistoryPage data={analyses.data} loading={analyses.isLoading} error={analyses.error} />} />
+        <Route path="/downloads" element={<DownloadsPage />} />
         <Route path="/report/:id" element={<ReportPage />} />
         <Route path="/settings" element={<SettingsPage llmConfigured={health.data?.llm_configured} error={health.isError} />} />
         <Route path="*" element={<OverviewPage data={overview.data} loading={overview.isLoading} error={overview.error} />} />
@@ -97,8 +139,33 @@ function PageHeader({ kicker, title, description, action }: { kicker: string; ti
 function OverviewPage({ data, loading, error }: { data?: Awaited<ReturnType<typeof api.overview>>; loading: boolean; error: Error | null }) {
   const distribution = severityOrder.map(severity => ({ name: severity, value: data?.severity_distribution[severity] ?? 0 })).filter(item => item.value > 0);
   const colors: Record<string, string> = { critical: '#fb7185', high: '#fb923c', medium: '#fbbf24', low: '#60a5fa', info: '#a78bfa' };
+  const [submission, setSubmission] = useState('');
+  const [classificationError, setClassificationError] = useState('');
+  const [classification, setClassification] = useState<Awaited<ReturnType<typeof api.classify>> | null>(null);
+  const navigate = useNavigate();
+  const classify = useMutation({
+    mutationFn: () => api.classify(submission),
+    onSuccess: async result => {
+      setClassification(result);
+      setClassificationError('');
+      if (result.category === 'source_code' && !result.needs_clarification) navigate('/analyze');
+    },
+    onError: (failure: Error) => setClassificationError(failure.message),
+  });
   return <section className="page">
     <PageHeader kicker="YOUR ENGINEERING PULSE" title="Overview" description="A live snapshot of your analyzed source and review activity." action={<Link className="button primary" to="/analyze"><Plus size={17} />New analysis</Link>} />
+    <div className="panel universal-input">
+      <div className="panel-heading"><div><h2>Universal intelligence input</h2><p>Paste a repository, coding challenge URL, or source code.</p></div></div>
+      <div className="dependency-fields">
+        <textarea aria-label="Universal analysis input" value={submission} onChange={event => setSubmission(event.target.value)} placeholder="Paste your GitHub repository, LeetCode problem, coding challenge URL, or source code..." />
+      </div>
+      <div className="editor-footer">
+        <span>{classification ? `Detected: ${classification.category.replace('_', ' ')} → ${classification.engine}` : 'URL patterns are checked before AI-assisted classification.'}</span>
+        <button className="button primary" disabled={!submission.trim() || classify.isPending} onClick={() => classify.mutate()}><Search size={16} />{classify.isPending ? 'Classifying…' : 'Analyze submission'}<ArrowUpRight size={15} /></button>
+      </div>
+      {classificationError && <ErrorNotice message={classificationError} />}
+      {classification?.needs_clarification && <div className="notice-box"><AlertTriangle size={17} /><span>The submission was not identified confidently. Clarify whether it is a repository, problem, or source code.</span></div>}
+    </div>
     {error && <ErrorNotice message={error.message} />}
     {loading ? <Loading /> : data && <><div className="metrics-grid">
       <Metric icon={<FileCode2 />} label="Analyses run" value={data.analysis_count} detail="All time · your account" />
@@ -270,6 +337,24 @@ function FindingCard({ analysisId, finding, existingSuggestion }: { analysisId: 
       {error && <p className="patch-error" role="alert">{error}</p>}
       {suggestion && <div className="patch-preview"><div className="patch-heading"><b>Proposed change · source not modified</b><span className={`status-badge ${suggestion.status}`}>{suggestion.status}</span></div><p>{suggestion.explanation}</p><pre className="patch-diff">{suggestion.patch}</pre>{suggestion.status === 'pending' && <div className="patch-decisions"><button className="button secondary" disabled={decide.isPending} onClick={() => decide.mutate('rejected')}><X size={14} />Reject</button><button className="button primary" disabled={decide.isPending} onClick={() => decide.mutate('accepted')}><Check size={14} />Mark accepted</button></div>}{suggestion.status !== 'pending' && <small>Decision recorded. The patch was not applied to a repository.</small>}</div>}</div>}
   </div></article>;
+}
+
+function DownloadsPage() {
+  const [installPrompt, setInstallPrompt] = useState<((event?: Event) => unknown) | null>(null);
+  useEffect(() => {
+    const handler = (event: Event) => {
+      event.preventDefault();
+      setInstallPrompt(() => () => (event as unknown as { prompt: () => Promise<void> }).prompt());
+    };
+    window.addEventListener('beforeinstallprompt', handler);
+    return () => window.removeEventListener('beforeinstallprompt', handler);
+  }, []);
+  return <section className="page"><PageHeader kicker="DEV PILOT EVERYWHERE" title="Download application" description="Use DevPilot AI as a desktop app or install it directly on Android and iOS." />
+    <div className="downloads-grid">
+      <section className="panel download-card"><div className="download-icon"><Download size={22} /></div><div><h2>Windows desktop application</h2><p>Download the unsigned x64 Windows installer. Electron desktop packaging is also configured for macOS.</p><a className="button primary" href={`${import.meta.env.VITE_DOWNLOAD_BASE_URL ?? import.meta.env.BASE_URL}downloads/DevPilot-AI-1.0.0-win-x64.exe`} download><Download size={15} />Download Windows installer</a><div className="download-status"><span className="state-dot good" />Windows installer built and available</div></div></section>
+      <section className="panel download-card"><div className="download-icon"><Smartphone size={22} /></div><div><h2>Android and iOS</h2><p>Install DevPilot AI as a Progressive Web App from your browser menu.</p><button className="button primary" disabled={!installPrompt} onClick={() => installPrompt?.()}><Download size={15} />{installPrompt ? 'Install app' : 'Use browser Install menu'}</button></div></section>
+    </div>
+  </section>;
 }
 
 function SettingsPage({ llmConfigured, error }: { llmConfigured?: boolean; error: boolean }) {

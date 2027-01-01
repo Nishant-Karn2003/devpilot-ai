@@ -26,6 +26,8 @@ def client(monkeypatch):
             db.close()
 
     monkeypatch.setattr("app.main.SessionLocal", TestingSession)
+    monkeypatch.setattr("app.main.generate_otp", lambda: "123456")
+    monkeypatch.setattr("app.main.send_email", lambda *args, **kwargs: None)
     app.dependency_overrides[get_db] = override_db
     with TestClient(app) as test_client:
         yield test_client
@@ -34,9 +36,17 @@ def client(monkeypatch):
 
 def register(client, email="dev@example.test"):
     email = email.replace(".test", ".com")
-    response = client.post("/api/auth/register", json={"email": email, "password": "correct-horse-battery"})
-    assert response.status_code == 201
-    return response.json()["access_token"]
+    response = client.post(
+        "/api/auth/register",
+        json={"email": email, "password": "correct-horse-battery", "full_name": "Test Developer"},
+    )
+    assert response.status_code == 202
+    verified = client.post(
+        "/api/auth/verify-otp",
+        json={"challenge_id": response.json()["challenge_id"], "otp": "123456"},
+    )
+    assert verified.status_code == 200
+    return verified.json()["access_token"]
 
 
 def test_registration_requires_auth_for_analyses_and_persists_analysis(client):
@@ -137,6 +147,41 @@ def test_login_rejects_wrong_password(client):
     register(client)
     response = client.post("/api/auth/login", json={"email": "dev@example.com", "password": "not-the-right-password"})
     assert response.status_code == 401
+
+
+def test_universal_input_classification_is_deterministic(client):
+    token = register(client)
+    headers = {"Authorization": f"Bearer {token}"}
+    github = client.post(
+        "/api/classify",
+        headers=headers,
+        json={"input": "https://github.com/Nishant-Karn2003/devpilot-ai"},
+    )
+    assert github.status_code == 200
+    assert github.json()["category"] == "github"
+    assert github.json()["engine"] == "repository"
+
+    problem = client.post(
+        "/api/classify",
+        headers=headers,
+        json={"input": "https://codeforces.com/contest/4/problem/A"},
+    )
+    assert problem.status_code == 200
+    assert problem.json()["category"] == "competitive_programming"
+    assert problem.json()["engine"] == "codeforces"
+
+
+def test_password_reset_uses_otp_and_updates_password(client):
+    register(client)
+    forgot = client.post("/api/auth/forgot-password", json={"email": "dev@example.com"})
+    assert forgot.status_code == 200
+    challenge_id = forgot.json()["challenge_id"]
+    reset = client.post(
+        "/api/auth/reset-password",
+        json={"challenge_id": challenge_id, "otp": "123456", "password": "a-new-correct-password"},
+    )
+    assert reset.status_code == 200
+    assert reset.json()["status"] == "password_updated"
 
 
 def test_health_correlates_requests_with_validated_request_ids(client):

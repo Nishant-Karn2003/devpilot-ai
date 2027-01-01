@@ -1,6 +1,7 @@
 import type { Analysis, DependencyScan, Overview, PatchSuggestion } from './types';
 
 const tokenKey = 'devpilot.access-token';
+const apiBaseUrl = import.meta.env.VITE_API_BASE_URL ?? '';
 
 export function getToken(): string | null {
   return localStorage.getItem(tokenKey);
@@ -13,7 +14,7 @@ export function saveToken(token: string | null): void {
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const token = getToken();
-  const response = await fetch(path, {
+  const response = await fetch(`${apiBaseUrl}${path}`, {
     ...init,
     headers: {
       ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
@@ -40,15 +41,49 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export type Credentials = { email: string; password: string };
-export async function authenticate(path: 'login' | 'register', credentials: Credentials) {
-  const result = await request<{ access_token: string; user: { email: string } }>(`/api/auth/${path}`, {
-    method: 'POST', body: JSON.stringify(credentials),
+export type OTPChallenge = {
+  challenge_id: string;
+  expires_in_seconds: number;
+  resend_after_seconds: number;
+  delivery_status: 'sent' | 'failed';
+};
+export async function registerAccount(input: {
+  full_name: string;
+  email: string;
+  password: string;
+  confirm_password: string;
+  accept_terms: boolean;
+}) {
+  return request<OTPChallenge>('/api/auth/register', { method: 'POST', body: JSON.stringify(input) });
+}
+export async function loginAccount(credentials: Credentials) {
+  return request<OTPChallenge>('/api/auth/login', { method: 'POST', body: JSON.stringify(credentials) });
+}
+export async function verifyOTP(challengeId: string, otp: string) {
+  const result = await request<{ access_token: string; user: { email: string } }>('/api/auth/verify-otp', {
+    method: 'POST',
+    body: JSON.stringify({ challenge_id: challengeId, otp }),
   });
   saveToken(result.access_token);
   return result.user;
 }
+export async function resendOTP(challengeId: string) {
+  return request<OTPChallenge>('/api/auth/resend-otp', {
+    method: 'POST',
+    body: JSON.stringify({ challenge_id: challengeId }),
+  });
+}
 
 export const api = {
+  classify: (input: string) => request<{
+    category: string; engine: string; confidence: number; metadata: Record<string, unknown>; needs_clarification: boolean;
+  }>('/api/classify', { method: 'POST', body: JSON.stringify({ input }) }),
+  resolveProblem: (input: string) => request<Record<string, unknown>>('/api/problems/resolve', {
+    method: 'POST', body: JSON.stringify({ input }),
+  }),
+  githubRepository: (input: string) => request<Record<string, unknown>>('/api/github/repository', {
+    method: 'POST', body: JSON.stringify({ input }),
+  }),
   overview: () => request<Overview>('/api/analytics/overview'),
   analyses: () => request<Analysis[]>('/api/analyses?limit=50'),
   analysis: (id: string) => request<Analysis>(`/api/analyses/${id}`),

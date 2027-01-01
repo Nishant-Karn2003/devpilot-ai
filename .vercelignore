@@ -1,0 +1,4 @@
+electron/
+frontend/public/downloads/win-unpacked/
+frontend/test-results/
+frontend/playwright-report/

@@ -3,37 +3,46 @@ import difflib
 import json
 import logging
 import re
+import secrets
 import uuid
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import PurePosixPath, PureWindowsPath
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.analysis import FindingData, analyze_source, redact_secrets
+from app.classification import classify_input
 from app.config import get_settings
 from app.database import SessionLocal, get_db
 from app.dependencies import ManifestError, VulnerabilityServiceError, inspect_manifest, query_osv
+from app.email import EmailDeliveryError, otp_email_template, send_email
+from app.external import ExternalServiceError, codeforces_problem, github_repository
 from app.llm import ProviderError, request_review
-from app.models import Analysis, AuditEvent, DependencyScan, Finding, PatchSuggestion, User
+from app.models import Analysis, AuditEvent, DependencyScan, Finding, OTPChallenge, PatchSuggestion, User
 from app.quality import evaluate_quality_gate
 from app.schemas import (
     AnalysisRequest,
     AnalysisResponse,
+    ClassificationRequest,
+    ClassificationResponse,
     Credentials,
     DependencyScanRequest,
     DependencyScanResponse,
     DiffRequest,
+    ForgotPasswordRequest,
+    OTPChallengeResponse,
+    OTPVerificationRequest,
     PatchDecision,
     PatchSuggestionResponse,
+    ResetPasswordRequest,
     TokenResponse,
 )
-from app.security import create_access_token, current_user, hash_password, verify_password
+from app.security import create_access_token, current_user, generate_otp, hash_otp, hash_password, verify_password
 
 request_id_context: ContextVar[str | None] = ContextVar("request_id", default=None)
 
@@ -116,7 +125,7 @@ class RequestSizeLimitMiddleware:
         await send(
             {
                 "type": "http.response.start",
-                "status": status.HTTP_413_CONTENT_TOO_LARGE,
+                "status": status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
                 "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())],
             }
         )
@@ -133,7 +142,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=[get_settings().frontend_origin],
     allow_credentials=True,
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "PATCH"],
     allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
 )
 app.add_middleware(RequestSizeLimitMiddleware, max_body_bytes=4_000_000)
@@ -167,32 +176,245 @@ def health(db: Session = Depends(get_db)):
     }
 
 
-@app.post("/api/auth/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
+@app.post("/api/classify", response_model=ClassificationResponse)
+def classify(payload: ClassificationRequest, user: User = Depends(current_user)):
+    return classify_input(payload.input)
+
+
+@app.post("/api/problems/resolve")
+def resolve_problem(payload: ClassificationRequest, user: User = Depends(current_user)):
+    classification = classify_input(payload.input)
+    if classification["engine"] == "codeforces":
+        try:
+            return codeforces_problem(payload.input)
+        except ExternalServiceError as exc:
+            raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
+    if classification["category"] != "competitive_programming":
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Submission is not a supported problem URL")
+    return {
+        "platform": classification["engine"],
+        "manual_input_required": True,
+        "message": (
+            "Automatic metadata extraction is not configured for this platform. "
+            "Submit the problem statement manually."
+        ),
+    }
+
+
+@app.post("/api/github/repository")
+def resolve_github_repository(payload: ClassificationRequest, user: User = Depends(current_user)):
+    classification = classify_input(payload.input)
+    if classification["engine"] != "repository":
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Submission is not a GitHub repository URL")
+    metadata = classification["metadata"]
+    try:
+        return github_repository(metadata["owner"], metadata["repository"])
+    except ExternalServiceError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
+
+
+def _issue_otp(
+    db: Session,
+    email: str,
+    purpose: str,
+    name: str = "",
+    password_hash_value: str | None = None,
+) -> OTPChallenge:
+    now = datetime.now(UTC)
+    for challenge in db.scalars(
+        select(OTPChallenge).where(OTPChallenge.email == email, OTPChallenge.consumed.is_(False))
+    ).all():
+        challenge.consumed = True
+    otp = generate_otp()
+    salt = secrets.token_hex(32)
+    challenge = OTPChallenge(
+        email=email,
+        purpose=purpose,
+        otp_hash=hash_otp(otp, salt),
+        salt=salt,
+        pending_password_hash=password_hash_value,
+        pending_full_name=name,
+        expires_at=now + timedelta(minutes=5),
+        resend_available_at=now + timedelta(seconds=60),
+    )
+    db.add(challenge)
+    db.flush()
+    try:
+        send_email(
+            email,
+            "Your DevPilot AI verification code",
+            otp_email_template(name, otp, "verify your DevPilot AI account"),
+        )
+    except EmailDeliveryError as exc:
+        challenge.consumed = True
+        db.commit()
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, f"Email delivery failed: {exc}") from exc
+    db.commit()
+    return challenge
+
+
+def _as_utc_naive(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value
+    return value.astimezone(UTC).replace(tzinfo=None)
+
+
+@app.post("/api/auth/register", response_model=OTPChallengeResponse, status_code=status.HTTP_202_ACCEPTED)
 def register(payload: Credentials, db: Session = Depends(get_db)):
     email = payload.email.lower()
     if db.scalar(select(User).where(User.email == email)):
         raise HTTPException(status.HTTP_409_CONFLICT, "An account with this email already exists")
-    user = User(email=email, password_hash=hash_password(payload.password))
-    db.add(user)
-    try:
-        db.flush()
-        db.add(AuditEvent(user_id=user.id, action="auth.register"))
-        db.commit()
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(status.HTTP_409_CONFLICT, "An account with this email already exists") from exc
-    db.refresh(user)
-    return TokenResponse(access_token=create_access_token(user.id), user=user)
+    challenge = _issue_otp(
+        db,
+        email,
+        "registration",
+        payload.full_name.strip(),
+        hash_password(payload.password),
+    )
+    return OTPChallengeResponse(
+        challenge_id=challenge.id,
+        expires_in_seconds=300,
+        resend_after_seconds=60,
+        delivery_status="sent",
+    )
 
 
-@app.post("/api/auth/login", response_model=TokenResponse)
+@app.post("/api/auth/login", response_model=OTPChallengeResponse)
 def login(payload: Credentials, db: Session = Depends(get_db)):
     user = db.scalar(select(User).where(User.email == payload.email.lower()))
     if user is None or not verify_password(payload.password, user.password_hash):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid email or password")
-    db.add(AuditEvent(user_id=user.id, action="auth.login"))
+    if not user.email_verified:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Email verification is required")
+    challenge = _issue_otp(db, user.email, "login", user.full_name)
+    db.add(AuditEvent(user_id=user.id, action="auth.login_otp_requested", resource_id=challenge.id))
     db.commit()
+    return OTPChallengeResponse(
+        challenge_id=challenge.id,
+        expires_in_seconds=300,
+        resend_after_seconds=60,
+        delivery_status="sent",
+    )
+
+
+@app.post("/api/auth/verify-otp", response_model=TokenResponse)
+def verify_otp(payload: OTPVerificationRequest, db: Session = Depends(get_db)):
+    challenge = db.get(OTPChallenge, payload.challenge_id)
+    now = datetime.now(UTC).replace(tzinfo=None)
+    expires_at = _as_utc_naive(challenge.expires_at) if challenge else now
+    if (
+        challenge is None
+        or challenge.consumed
+        or expires_at <= now
+        or challenge.attempts >= 5
+    ):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "OTP challenge is invalid or expired")
+    challenge.attempts += 1
+    if hash_otp(payload.otp, challenge.salt) != challenge.otp_hash:
+        db.commit()
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid OTP")
+
+    challenge.consumed = True
+    if challenge.purpose == "registration":
+        if db.scalar(select(User).where(User.email == challenge.email)):
+            db.commit()
+            raise HTTPException(status.HTTP_409_CONFLICT, "An account with this email already exists")
+        user = User(
+            email=challenge.email,
+            full_name=challenge.pending_full_name or "",
+            password_hash=challenge.pending_password_hash or "",
+            email_verified=True,
+        )
+        db.add(user)
+        db.flush()
+        db.add(AuditEvent(user_id=user.id, action="auth.register"))
+    else:
+        user = db.scalar(select(User).where(User.email == challenge.email))
+        if user is None:
+            db.commit()
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Account not found")
+        db.add(AuditEvent(user_id=user.id, action="auth.login"))
+    db.commit()
+    db.refresh(user)
     return TokenResponse(access_token=create_access_token(user.id), user=user)
+
+
+@app.post("/api/auth/resend-otp", response_model=OTPChallengeResponse)
+def resend_otp(payload: dict[str, str], db: Session = Depends(get_db)):
+    challenge_id = payload.get("challenge_id", "")
+    challenge = db.get(OTPChallenge, challenge_id)
+    now = datetime.now(UTC).replace(tzinfo=None)
+    expires_at = _as_utc_naive(challenge.expires_at) if challenge else now
+    resend_at = _as_utc_naive(challenge.resend_available_at) if challenge else now
+    if challenge is None or challenge.consumed or expires_at <= now:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "OTP challenge is invalid or expired")
+    if resend_at > now:
+        retry_after = int((resend_at - now).total_seconds())
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            f"OTP resend is available in {max(retry_after, 1)} seconds",
+        )
+    replaced = _issue_otp(
+        db,
+        challenge.email,
+        challenge.purpose,
+        challenge.pending_full_name or "",
+        challenge.pending_password_hash,
+    )
+    return OTPChallengeResponse(
+        challenge_id=replaced.id,
+        expires_in_seconds=300,
+        resend_after_seconds=60,
+        delivery_status="sent",
+    )
+
+
+@app.post("/api/auth/forgot-password", response_model=OTPChallengeResponse)
+def forgot_password(payload: ForgotPasswordRequest, db: Session = Depends(get_db)):
+    email = payload.email.lower()
+    user = db.scalar(select(User).where(User.email == email))
+    if user is None:
+        return OTPChallengeResponse(
+            challenge_id=str(uuid.uuid4()),
+            expires_in_seconds=300,
+            resend_after_seconds=60,
+            delivery_status="sent",
+        )
+    challenge = _issue_otp(db, email, "reset", user.full_name)
+    return OTPChallengeResponse(
+        challenge_id=challenge.id,
+        expires_in_seconds=300,
+        resend_after_seconds=60,
+        delivery_status="sent",
+    )
+
+
+@app.post("/api/auth/reset-password")
+def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db)):
+    challenge = db.get(OTPChallenge, payload.challenge_id)
+    now = datetime.now(UTC).replace(tzinfo=None)
+    expires_at = _as_utc_naive(challenge.expires_at) if challenge else now
+    if (
+        challenge is None
+        or challenge.consumed
+        or challenge.purpose != "reset"
+        or expires_at <= now
+        or challenge.attempts >= 5
+    ):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Password reset challenge is invalid or expired")
+    challenge.attempts += 1
+    if hash_otp(payload.otp, challenge.salt) != challenge.otp_hash:
+        db.commit()
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid OTP")
+    user = db.scalar(select(User).where(User.email == challenge.email))
+    if user is None:
+        db.commit()
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Password reset challenge is invalid")
+    user.password_hash = hash_password(payload.password)
+    challenge.consumed = True
+    db.add(AuditEvent(user_id=user.id, action="auth.password_reset"))
+    db.commit()
+    return {"status": "password_updated"}
 
 
 @app.get("/api/auth/me")
@@ -412,7 +634,7 @@ def create_patch_suggestion(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Finding not found")
     if issue.rule_id != "python.unused-import" or issue.line is None:
         raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
             "No validated safe patch is available for this rule",
         )
     source_lines = analysis.source_code.splitlines(keepends=True)
@@ -435,7 +657,7 @@ def create_patch_suggestion(
         None,
     )
     if node is None or node.end_lineno != issue.line or len(node.names) != 1 or ";" in candidate or "#" in candidate:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Import is not a single-line standalone statement")
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Import is not a single-line standalone statement")
     before = "".join(source_lines)
     after = "".join(source_lines[:index] + source_lines[index + 1 :])
     patch = "".join(
@@ -447,7 +669,7 @@ def create_patch_suggestion(
         )
     )
     if not patch:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Could not construct a non-empty patch")
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Could not construct a non-empty patch")
     suggestion = PatchSuggestion(
         analysis_id=analysis_id,
         finding_id=finding_id,
@@ -504,7 +726,7 @@ def submit_dependency_scan(
     try:
         inventory, warnings = inspect_manifest(payload.ecosystem, payload.manifest, payload.lockfile)
     except ManifestError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
     if len(inventory) > 500:
         raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "A scan is limited to 500 package records")
     scan = DependencyScan(
@@ -634,10 +856,10 @@ def submit_diff(
 ):
     added_files = parse_added_diff(payload.diff)
     if not added_files:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Diff contains no analyzable added lines")
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Diff contains no analyzable added lines")
     if len({path for path, _ in added_files}) > 1:
         raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
             "Submit one changed source file per diff analysis.",
         )
     code = "\n".join(text for _, text in added_files)
@@ -647,7 +869,7 @@ def submit_diff(
     language = _language_for_path(added_files[0][0])
     if language is None:
         raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
             "First changed file is not Python, JavaScript, or TypeScript",
         )
     analysis = Analysis(
@@ -677,7 +899,7 @@ def parse_added_diff(diff: str) -> list[tuple[str, str]]:
             if current_file == "/dev/null":
                 current_file = None
             elif not _safe_relative_path(current_file):
-                raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Diff contains an unsafe file path")
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Diff contains an unsafe file path")
         elif line.startswith("@@"):
             in_hunk = True
         elif line.startswith("diff --git "):
